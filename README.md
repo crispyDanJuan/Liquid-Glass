@@ -77,5 +77,4 @@ tools/build-dist.ps1 打包发行版
 
 ## 许可
 
-代码 MIT，见 [LICENSE](LICENSE)。第三方组件与独立性说明见 [NOTICE.md](NOTICE.md)。
-本项目是独立实现，与 LiquidMorph 无任何关系。
+代码 MIT，见 [LICENSE](LICENSE)。第三方组件与原创性声明见 [NOTICE.md](NOTICE.md)。

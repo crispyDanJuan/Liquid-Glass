@@ -49,7 +49,7 @@ namespace LiquidGlassAddin
         public string Material = "标准玻璃";
         public double r = 36, corner = 4, bezel = 10, thickness = 44, ior = 1.52, blur = 0;
         public double edgeBend = .78, dispersion = .50, tint = .04, spec = 1.15;
-        // LiquidMorph 那套光学参数
+        // 光学 / 表面 / 光影 三组可调参数
         public double edgeAngle = 1.15;   // 边缘角度（坡面指数）
         public double refract = 1.0;      // 折射强度
         public double mag = .013;         // 放大率（中心缩放）
@@ -3203,6 +3203,8 @@ window.__lgRender=function(job){
                     if (string.Equals(d, keep, StringComparison.OrdinalIgnoreCase)) continue;
                     try
                     {
+                        // 2 分钟内刚写过的，可能是另一个正在启动的 PowerPoint 实例，别碰
+                        if ((DateTime.UtcNow - Directory.GetLastWriteTimeUtc(d)).TotalMinutes < 2) continue;
                         // 目录名带 PowerPoint 的 PID：进程已经不在了 → 肯定是残留，直接删
                         int pid;
                         if (int.TryParse(Path.GetFileName(d).Substring("browser_".Length), out pid))
