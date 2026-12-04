@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>LG_RENDER</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; }
+  canvas { display: block; position: absolute; left: 0; top: 0; }
+  #lg-bg { display: none; }
+  #err { position: absolute; left: 0; top: 0; padding: 8px; font: 12px/1.4 monospace; color: #b00; background: #fff; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<img id="lg-bg" alt="">
+<canvas id="gl"></canvas>
+<script src="../studio/engine.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  function fail(e) {
+    var d = document.createElement('div');
+    d.id = 'err';
+    d.textContent = 'ERR ' + (e && (e.stack || e.message) || e);
+    document.body.appendChild(d);
+    document.title = 'LG_ERROR';
+  }
+
+  /* 同步渲染：图片在 load 之前已经解码完，避免无头截图抢跑 */
+  function render() {
+    try {
+      var job = window.__LG_JOB__;
+      if (!job) throw new Error('missing job');
+
+      var W = Math.max(2, Math.round(job.w)), H = Math.max(2, Math.round(job.h));
+      var img = document.getElementById('lg-bg');
+      if (!img.naturalWidth) throw new Error('background not decoded');
+
+      var glCanvas = document.getElementById('gl');
+      glCanvas.width = W; glCanvas.height = H;
+      var lg = new LiquidGlass(glCanvas);
+      lg.configure(W, H);
+      lg.setBackground({ type: 'image', el: img });
+      lg.setCards(job.cards || []);
+      lg.render(0);
+
+      var out = lg.capture({ alpha: job.alpha !== false, scale: 1 });
+      out.id = 'out';
+      document.body.removeChild(glCanvas);
+      document.body.appendChild(out);
+
+      document.title = 'LG_READY ' + W + 'x' + H;
+      window.__LG_DONE__ = true;
+    } catch (e) { fail(e); }
+  }
+
+  if (document.readyState === 'complete') render();
+  else window.addEventListener('load', render);
+})();
+</script>
+</body>
+</html>
