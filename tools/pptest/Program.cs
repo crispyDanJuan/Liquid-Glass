@@ -65,6 +65,8 @@ namespace pptest
                 if (Array.IndexOf(args, "recap") >= 0) return Recap(app);
                 if (Array.IndexOf(args, "copy") >= 0) return CopyTest(app);
                 if (Array.IndexOf(args, "stack") >= 0) return StackTest(app);
+                if (Array.IndexOf(args, "sel") >= 0) return SelTest(app);
+                if (Array.IndexOf(args, "life") >= 0) return LifeTest(app);
                 if (Array.IndexOf(args, "matcheck") >= 0) return MatCheck(app);
                 if (Array.IndexOf(args, "flow2") >= 0) return Flow2(app);
 
@@ -1080,6 +1082,282 @@ namespace pptest
             DumpGlasses(slide, "  玻璃");
             Shot(slide, "s1-stack");
             return 0;
+        }
+
+        /* 选中解析：改参数不能改到"前一块玻璃"上；给第二个形状应用必须真的多出一块 */
+        private static int SelTest(dynamic app)
+        {
+            dynamic pres = app.Presentations.Add();
+            pres.PageSetup.SlideWidth = 960; pres.PageSetup.SlideHeight = 540;
+            dynamic slide = pres.Slides.Add(1, 12);
+            slide.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540).Name = "BG";
+
+            var c = new LiquidGlassAddin.Connect();
+
+            dynamic a = slide.Shapes.AddShape(5, 110, 110, 320, 200);
+            a.Name = "A"; a.Fill.ForeColor.RGB = 0x1B2B6B; a.Line.Visible = 0;
+            a.TextFrame.TextRange.Text = "AAA";
+            a.Select();
+            c.InsertWithApp(app);
+            PumpIdle(1800);
+
+            int ga = GlassIdAt(slide, 1);
+            string tagA0 = TagOf(slide, ga);
+            Say("① 应用第一块后  " + c.ProbeWithApp(app));
+            Say("   glassA id=" + ga + "  tag=" + Short(tagA0));
+
+            dynamic b = slide.Shapes.AddShape(5, 520, 250, 320, 200);
+            b.Name = "B"; b.Fill.ForeColor.RGB = 0x6B1B2B; b.Line.Visible = 0;
+            b.TextFrame.TextRange.Text = "BBB";
+            b.Select();
+            PumpIdle(500);
+            Say("② 选中新形状 B  " + c.ProbeWithApp(app));
+
+            Say("③ 改弧边宽度    " + c.SetParamWithApp(app, "bezel", 80));
+            PumpIdle(800);
+            Say("   glassA 的参数被改了吗: " + (TagOf(slide, ga) != tagA0));
+
+            c.InsertWithApp(app);
+            PumpIdle(2500);
+            Say("④ 给 B 应用玻璃  " + c.ProbeWithApp(app));
+            DumpGlasses(slide, "   ");
+            string tagA1 = TagOf(slide, ga);
+            Say("   第一块 glassA 参数被顺带改了吗: " + (tagA1 != tagA0));
+
+            int gb = GlassIdAt(slide, 2);
+            if (gb == 0) { Say("   !! 第二块玻璃没出现"); Shot(slide, "sel-final"); return 1; }
+            string tagB0 = TagOf(slide, gb);
+            Say("⑤ 第二块 glassB id=" + gb + "  tag=" + Short(tagB0));
+
+            SelectById(slide, gb);
+            PumpIdle(400);
+            Say("⑥ 选中第二块玻璃 " + c.ProbeWithApp(app));
+            Say("⑦ 再改弧边宽度   " + c.SetParamWithApp(app, "bezel", 20));
+            PumpIdle(1500);
+            Say("   glassB 变=" + (TagOf(slide, gb) != tagB0) + "  glassA 变=" + (TagOf(slide, ga) != tagA1));
+
+            // 玻璃选中状态下再点一次「应用玻璃」：不能凭空多插一张卡片
+            int before = (int)slide.Shapes.Count;
+            c.InsertWithApp(app);
+            PumpIdle(2000);
+            Say("⑧ 选中玻璃再点应用：形状数 " + before + " -> " + slide.Shapes.Count);
+            DumpGlasses(slide, "   ");
+
+            // ⑨ 多选两个形状一起应用
+            dynamic e1 = slide.Shapes.AddShape(5, 120, 420, 200, 100);
+            e1.Name = "E"; e1.Fill.ForeColor.RGB = 0x224466; e1.Line.Visible = 0;
+            dynamic e2 = slide.Shapes.AddShape(5, 380, 420, 200, 100);
+            e2.Name = "F"; e2.Fill.ForeColor.RGB = 0x446622; e2.Line.Visible = 0;
+            slide.Shapes.Range(new object[] { IndexOf(slide, (int)e1.Id), IndexOf(slide, (int)e2.Id) }).Select();
+            PumpIdle(400);
+            int n0 = CountGlass(slide);
+            Say("⑨ 多选两个形状 玻璃数=" + n0);
+            c.InsertWithApp(app);
+            PumpIdle(2500);
+            Say("   应用后 玻璃数=" + CountGlass(slide) + "（期望 +2）");
+            DumpGlasses(slide, "   ");
+
+            Shot(slide, "sel-final");
+            return 0;
+        }
+
+        /* 生命周期：删玻璃、删形状、复制整页 —— 这三种"非正常路径"现在是什么表现 */
+        private static int LifeTest(dynamic app)
+        {
+            dynamic pres = app.Presentations.Add();
+            pres.PageSetup.SlideWidth = 960; pres.PageSetup.SlideHeight = 540;
+            dynamic slide = pres.Slides.Add(1, 12);
+            slide.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540).Name = "BG";
+
+            var c = new LiquidGlassAddin.Connect();
+            dynamic a = slide.Shapes.AddShape(5, 200, 150, 360, 220);
+            a.Name = "A"; a.Fill.ForeColor.RGB = 0x1B2B6B; a.Line.Visible = 0;
+            a.TextFrame.TextRange.Text = "LIFE";
+            a.Select();
+            c.InsertWithApp(app);
+            PumpIdle(1800);
+            int g = GlassIdAt(slide, 1);
+            Say("① 应用后   shapeA vis=" + a.Visible + " fillTr=" + a.Fill.Transparency + " 玻璃=" + g + " 数=" + CountGlass(slide));
+
+            // ② 用户直接按 Del 删玻璃
+            SelectById(slide, g);
+            app.ActiveWindow.Selection.Delete();
+            PumpIdle(2600);
+            Say("② 删掉玻璃 shapeA vis=" + a.Visible + " fillTr=" + a.Fill.Transparency +
+                " 玻璃数=" + CountGlass(slide) + "（期望：形状恢复可见）");
+
+            // ②b 无文字形状：删掉玻璃后不能留下"看不见但点得到"的幽灵
+            dynamic nb = slide.Shapes.AddShape(5, 560, 80, 240, 140);
+            nb.Name = "NoText"; nb.Fill.ForeColor.RGB = 0x2B6B1B; nb.Line.Visible = 0;
+            nb.Select();
+            c.InsertWithApp(app);
+            PumpIdle(1800);
+            int g2 = GlassIdAt(slide, 1);
+            Say("②b 无文字形状应用后 fillTr=" + nb.Fill.Transparency + " 玻璃数=" + CountGlass(slide));
+            SelectById(slide, g2);
+            app.ActiveWindow.Selection.Delete();
+            PumpIdle(3000);
+            Say("   删掉玻璃后 fillTr=" + nb.Fill.Transparency + "（期望 0 = 恢复可见） 玻璃数=" + CountGlass(slide));
+            try { nb.Delete(); } catch { }
+
+            // ③ 删形状、留玻璃
+            a.Select();
+            c.InsertWithApp(app);
+            PumpIdle(1800);
+            g = GlassIdAt(slide, 1);
+            Say("   重新应用后 玻璃数=" + CountGlass(slide) + " g=" + g);
+            a.Delete();
+            PumpIdle(2200);
+            Say("③ 删掉形状 玻璃数=" + CountGlass(slide) + " tag=" + Short(TagOf(slide, g)));
+            c.UpdateWithApp(app);
+            PumpIdle(2200);
+            Say("   点「更新」后 玻璃数=" + CountGlass(slide) + " 可见=" + VisOf(slide, g));
+
+            // ④ 复制整页（先做一块"有目标"的正常玻璃）
+            dynamic d = slide.Shapes.AddShape(5, 120, 120, 300, 180);
+            d.Name = "D"; d.Fill.ForeColor.RGB = 0x6B4B1B; d.Line.Visible = 0;
+            d.TextFrame.TextRange.Text = "DUP";
+            d.Select();
+            c.InsertWithApp(app);
+            PumpIdle(1800);
+            Say("   准备复制页：玻璃数=" + CountGlass(slide) + " tag=" + Short(TagOf(slide, GlassIdAt(slide, 1))));
+
+            dynamic s1 = pres.Slides[1];
+            s1.Duplicate();
+            PumpIdle(2600);
+            dynamic s2 = pres.Slides[2];
+            Say("④ 复制页 玻璃数=" + CountGlass(s2) + " tag=" + Short(TagOf(s2, GlassIdAt(s2, 1))));
+            // 在新页上挪一下形状，玻璃应该跟着走（说明 tid 被认回到新页的形状上了）
+            try
+            {
+                dynamic dd = null;
+                for (int i = 1; i <= (int)s2.Shapes.Count; i++)
+                    if (Convert.ToString(s2.Shapes[i].Name) == "D") dd = s2.Shapes[i];
+                if (dd != null)
+                {
+                    // 新页上可能不止一块玻璃（还有上一轮留下的静态图），挑 tid 对得上 D 的那块
+                    int gid2 = 0;
+                    for (int i = 1; i <= (int)s2.Shapes.Count; i++)
+                    {
+                        dynamic s3 = s2.Shapes[i];
+                        if (Convert.ToString(s3.Name) != "LiquidGlass") continue;
+                        if (TidOf((int)s3.Id, s2) == (int)dd.Id) { gid2 = (int)s3.Id; break; }
+                    }
+                    Say("   D 对应的玻璃=" + gid2);
+                    if (gid2 == 0) { Say("   !! 新页玻璃没认回形状"); return 1; }
+                    double gL0 = 0;
+                    for (int i = 1; i <= (int)s2.Shapes.Count; i++)
+                        if ((int)s2.Shapes[i].Id == gid2) gL0 = (double)s2.Shapes[i].Left;
+                    Say("   s2 上 D 的 id=" + dd.Id + "  玻璃 tid=" + TidOf(GlassIdAt(s2, 1), s2));
+                    dd.Left = (float)((double)dd.Left + 120);
+                    app.ActiveWindow.View.GotoSlide(2);
+                    PumpIdle(300);
+                    Say("   当前页=" + app.ActiveWindow.View.Slide.SlideIndex);
+                    PumpIdle(2500);
+                    double gL1 = 0;
+                    for (int i = 1; i <= (int)s2.Shapes.Count; i++)
+                        if ((int)s2.Shapes[i].Id == gid2) gL1 = (double)s2.Shapes[i].Left;
+                    Say("   挪形状 +120pt 后玻璃位移=" + Math.Round(gL1 - gL0, 1) + "（期望 ≈120，说明已认回新页形状）");
+                }
+            }
+            catch (Exception ex) { Say("   挪形状失败 " + ex.Message); }
+
+            // ⑤ tid 失效（模拟撤销重做 / 别处粘贴导致的 id 变化）→ 应该按位置认回来
+            try
+            {
+                app.ActiveWindow.View.GotoSlide(1);
+                PumpIdle(300);
+                int gd = 0;
+                for (int i = 1; i <= (int)slide.Shapes.Count; i++)
+                {
+                    dynamic s3 = slide.Shapes[i];
+                    if (Convert.ToString(s3.Name) != "LiquidGlass") continue;
+                    if (TidOf((int)s3.Id, slide) > 0) gd = (int)s3.Id;
+                }
+                string raw = TagOf(slide, gd);
+                string bad = raw.Replace("\"tid\":" + TidOf(gd, slide), "\"tid\":99999");
+                for (int i = 1; i <= (int)slide.Shapes.Count; i++)
+                {
+                    if ((int)slide.Shapes[i].Id != gd) continue;
+                    slide.Shapes[i].Tags.Delete("LG_Data");
+                    slide.Shapes[i].Tags.Add("LG_Data", bad);
+                }
+                Say("⑤ 把 tid 改成 99999 后：" + TidOf(gd, slide));
+                PumpIdle(3000);
+                Say("   3 秒后 tid=" + TidOf(gd, slide) + "（期望回到真实形状 id）");
+            }
+            catch (Exception ex) { Say("   ⑤ 失败 " + ex.Message); }
+
+            Shot(slide, "life-s1");
+            try { s2.Export(Path.Combine(_out, "life-s2.png"), "PNG", 1280, 720); } catch { }
+            return 0;
+        }
+
+        private static int TidOf(int id, dynamic slide)
+        {
+            string t = TagOf(slide, id);
+            int k = t.IndexOf("\"tid\":");
+            if (k < 0) return -1;
+            int e = t.IndexOfAny(new[] { ',', '}' }, k + 6);
+            int v;
+            return int.TryParse(t.Substring(k + 6, e - k - 6), out v) ? v : -1;
+        }
+
+        private static int CountGlass(dynamic slide)
+        {
+            int n = 0;
+            for (int i = 1; i <= (int)slide.Shapes.Count; i++)
+                if (Convert.ToString(slide.Shapes[i].Name) == "LiquidGlass") n++;
+            return n;
+        }
+
+        private static string VisOf(dynamic slide, int id)
+        {
+            for (int i = 1; i <= (int)slide.Shapes.Count; i++)
+            {
+                dynamic s = slide.Shapes[i];
+                if ((int)s.Id == id) { try { return Convert.ToString(s.Visible); } catch { return "?"; } }
+            }
+            return "已删除";
+        }
+
+        private static int GlassIdAt(dynamic slide, int n)
+        {
+            int k = 0;
+            for (int i = 1; i <= (int)slide.Shapes.Count; i++)
+            {
+                dynamic s = slide.Shapes[i];
+                if (Convert.ToString(s.Name) != "LiquidGlass") continue;
+                if (++k == n) return (int)s.Id;
+            }
+            return 0;
+        }
+
+        private static string TagOf(dynamic slide, int id)
+        {
+            if (id == 0) return "";
+            for (int i = 1; i <= (int)slide.Shapes.Count; i++)
+            {
+                dynamic s = slide.Shapes[i];
+                if ((int)s.Id != id) continue;
+                try { return Convert.ToString(s.Tags["LG_Data"]); } catch { }
+            }
+            return "";
+        }
+
+        private static string Short(string s)
+        {
+            if (s == null) return "";
+            return s.Length <= 90 ? s : s.Substring(0, 90) + "…";
+        }
+
+        private static void SelectById(dynamic slide, int id)
+        {
+            for (int i = 1; i <= (int)slide.Shapes.Count; i++)
+            {
+                dynamic s = slide.Shapes[i];
+                if ((int)s.Id == id) { s.Select(); return; }
+            }
         }
 
         private static int IndexOf(dynamic slide, int id)

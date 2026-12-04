@@ -399,6 +399,7 @@ namespace LiquidGlassAddin
         private static readonly Dictionary<string, DateTime> _dirty = new Dictionary<string, DateTime>();
         private static readonly Dictionary<string, int> _dirtyShape = new Dictionary<string, int>();
         private static readonly List<int> _repairRebuild = new List<int>();   // 复制粘贴后需要"重新应用一遍"的玻璃
+        private static int _ghostTick;
 
         private static void StartWatch()
         {
@@ -483,7 +484,27 @@ namespace LiquidGlassAddin
                     var info = glassInfoAt[i];
                     if (info == null || info.TargetId == 0) continue;
                     dynamic target = FindShapeById(slide, info.TargetId);
-                    if (target == null) continue;
+                    if (target == null)
+                    {
+                        // 目标形状不在了。两种常见来路：①用户删了形状 ②复制整页/撤销重做让 id 变了。
+                        // 先看有没有"位置尺寸完全一样"的形状，有就认回来（复制整页靠这条自愈）。
+                        dynamic alt = FindShapeByRect(slide, info.Left, info.Top, info.Width, info.Height);
+                        if (alt != null)
+                        {
+                            info.TargetId = (int)alt.Id;
+                            WriteInfo(sh, info);
+                            Log("re-adopt glass " + idAt[i] + " -> " + info.TargetId);
+                            target = alt;
+                        }
+                        else
+                        {
+                            // 真的没了：转成静态图，别再每拍去找（也免得「更新」把它弄没）
+                            info.TargetId = 0; info.BgN = -1;
+                            WriteInfo(sh, info);
+                            Log("orphan glass " + idAt[i] + " -> 静态图");
+                            continue;
+                        }
+                    }
 
                     double tL, tT, tW, tH, gL, gT, gW, gH;
                     try
@@ -537,6 +558,10 @@ namespace LiquidGlassAddin
 
                 // 图层结构变了（在玻璃下面新插/删掉/调了层级）→ 缓存的背景已经不对了，得重截
                 CheckBackdropStack(slide, shapes, n, isGlassAt, idAt, glassInfoAt, mouseDown);
+
+                // 玻璃被直接删掉后，形状会剩一层 100% 透明的填充（看不见但点得到）→ 恢复原样。
+                // 每 8 拍查一次，别每拍都去读一堆 Tag。
+                if (++_ghostTick >= 8) { _ghostTick = 0; RestoreGhostShapes(slide, shapes, n, isGlassAt, idAt, glassInfoAt); }
 
                 // 自动重渲染：位移停止 600ms 后，用缓存的背景在后台线程重渲染，回主线程贴图
                 double slideW = 0, slideH = 0;
@@ -960,8 +985,14 @@ namespace LiquidGlassAddin
                 }
 
                 dynamic old = FindShapeById(slide, j.OldGlassId);
-                int oldZ = old != null ? ZOf(old) : 0;      // 记住用户摆好的层级，换图后要还回去
-                if (old != null && IsGlass(old)) { try { old.Delete(); } catch { } }
+                if (old == null || !IsGlass(old))
+                {
+                    // 渲染期间玻璃被删了：不能再 AddPicture，否则它自己"复活"。
+                    try { File.Delete(j.PngPath); } catch { }
+                    continue;
+                }
+                int oldZ = ZOf(old);                        // 记住用户摆好的层级，换图后要还回去
+                try { old.Delete(); } catch { }
 
                 try
                 {
@@ -1484,8 +1515,8 @@ namespace LiquidGlassAddin
                         if (IsGlass(s)) continue;
                         int sid = 0; try { sid = (int)s.Id; } catch { }
                         if (sid == 0) continue;
-                        var gs = GlassShapesOfTarget(slide, sid);
-                        if (gs.Count > 0) list.Add(gs[0]);
+                        dynamic g = TopGlassOfTarget(slide, sid);
+                        if (g != null) list.Add(g);
                     }
                 }
             }
@@ -1799,13 +1830,15 @@ namespace LiquidGlassAddin
             id = 0;
             try
             {
-                dynamic g = FirstSelectedGlass();
-                if (g == null)
+                var glasses = TargetGlasses();
+                if (glasses.Count == 0)
                 {
-                    var all = GlassShapes(CurrentSlide(), false);
-                    if (all.Count > 0) g = all[0];
+                    // 选中的是"还没加玻璃的普通形状"，或者什么都没选。
+                    // 这时显示"下次应用会用的参数"，而不是页面上第一块玻璃的 ——
+                    // 否则数值框里是别人的值，一改就改到了前一块玻璃上。
+                    return _last == null ? null : _last.Clone();
                 }
-                if (g == null) return null;
+                dynamic g = glasses[0];
                 var info = ReadInfo(g);
                 if (info == null) return null;
                 id = (int)g.Id;
@@ -1836,8 +1869,8 @@ namespace LiquidGlassAddin
                     if (IsGlass(s)) continue;
                     int sid = 0; try { sid = (int)s.Id; } catch { }
                     if (sid == 0) continue;
-                    var gs = GlassShapesOfTarget(slide, sid);
-                    if (gs.Count > 0) return gs[0];
+                    dynamic g = TopGlassOfTarget(slide, sid);
+                    if (g != null) return g;
                 }
             }
             catch { }
@@ -1863,9 +1896,17 @@ namespace LiquidGlassAddin
             dynamic slide = CurrentSlide();
             if (slide == null) return "没有打开的幻灯片";
 
-            var glasses = GlassShapes(slide, true);
-            if (glasses.Count == 0) glasses = GlassShapes(slide, false);
-            if (glasses.Count == 0) return "本页还没有玻璃 · 参数已记住，下次应用生效";
+            var glasses = TargetGlasses();
+            if (glasses.Count == 0)
+            {
+                var all = GlassShapes(slide, false);
+                if (all.Count == 0) return "本页还没有玻璃 · 参数已记住，下次应用生效";
+                // 有选区但选中的是还没加玻璃的普通形状 → 一律不动别的玻璃。
+                // 只有"什么都没选、整页又只有一块玻璃"才认它（不会认错，也不会一次改一片）。
+                if (HasSelection()) return "选中对象还没有玻璃 · 参数已记住，点「应用玻璃」生效";
+                if (all.Count > 1) return "未选中玻璃 · 参数已记住（本页有 " + all.Count + " 块，先选中一块）";
+                glasses = all;
+            }
 
             dynamic pres = _app.ActivePresentation;
             double sw = (double)pres.PageSetup.SlideWidth;
@@ -2098,6 +2139,18 @@ namespace LiquidGlassAddin
             double sh = (double)pres.PageSetup.SlideHeight;
 
             var targets = SelectedShapes(app);
+            if (targets.Count == 0)
+            {
+                // 选中的是玻璃本身（或玻璃上面那个形状解析出来的玻璃）→ 重做它对应的形状，
+                // 不要因为"没有普通形状被选中"就凭空插一张默认卡片。
+                foreach (var g in TargetGlasses())
+                {
+                    var gi = ReadInfo(g);
+                    if (gi == null || gi.TargetId == 0) continue;
+                    dynamic t = FindShapeById(slide, gi.TargetId);
+                    if (t != null) targets.Add(t);
+                }
+            }
             var cards = new List<Card>();
 
             if (targets.Count == 0)
@@ -2159,8 +2212,11 @@ namespace LiquidGlassAddin
                 BuildGlass(slide, cards, sw, sh, false, carry);
             }
             finally { Cursor.Current = prev; }
-            // 这里故意不改选区：形状保持选中，连点「应用玻璃」还是同一块，不会多插一张卡片
 
+            // 截图时必须把目标形状 Visible=0，选区就丢了；这里把刚做好的玻璃选中。
+            // 不选的话面板只能退回"页面上第一块玻璃"，也就是用户说的"一直默认选中前一块"。
+            // 再点一次「应用玻璃」也不会多插卡片：上面已经把"选中玻璃"解析成它对应的形状。
+            SelectBuilt(slide);
         }
 
         /// <summary>渲染并插入玻璃。existing=true 时替换已有的玻璃图片。</summary>
@@ -2182,6 +2238,7 @@ namespace LiquidGlassAddin
         {
             _builtIds.Clear();
             var placed = new List<Placed>();
+            var builtPics = new List<dynamic>();
             int pxW, pxH;
             double pxPerPt = PixelScale(sw, sh, out pxW, out pxH);
             var __sw = Stopwatch.StartNew();
@@ -2293,6 +2350,7 @@ namespace LiquidGlassAddin
 
                 dynamic pic = slide.Shapes.AddPicture(piece, 0, -1, leftPt, topPt, wPt, hPt);
                 pic.Name = "LiquidGlass";
+                builtPics.Add(pic);
                 try { _builtIds.Add((int)pic.Id); } catch { }
                 if (c.Shape != null)
                 {
@@ -2331,6 +2389,14 @@ namespace LiquidGlassAddin
                 if (c.Shape != null && !existing)
                 {
                     ApplyTargetLook(c.Shape);
+                    // 把"原来的样子"存在形状自己身上：用户直接按 Del 删掉玻璃时，
+                    // 形状会留下一层 100% 透明的填充（看不见但点得到），要靠它恢复。
+                    try
+                    {
+                        c.Shape.Tags.Add("LG_Applied", "1");
+                        c.Shape.Tags.Add("LG_Fill", Json.Write(fillState));
+                    }
+                    catch { }
                 }
             }
             // 统一摆层级：按 cut 从小到大挪（先摆的会顶开后面的，正好还原原来的相对顺序）
@@ -2346,7 +2412,53 @@ namespace LiquidGlassAddin
                 catch { }
             }
 
+            // 层级摆好之后，按最终 z 序重算"玻璃下面压着几个形状"。
+            // 必须和 CheckBackdropStack 用同一套口径（排除所有玻璃、以及所有玻璃的目标形状），
+            // 否则两张玻璃会把对方的形状算进来，检测永远对不上 → 每秒重截一次，停不下来。
+            if (bgOverride == null)
+            {
+                try
+                {
+                    var allTargets = new HashSet<int>();
+                    foreach (var c in cards) if (c.Shape != null) allTargets.Add((int)c.Shape.Id);
+                    foreach (dynamic gg in GlassShapes(slide, false))
+                    {
+                        var gi = ReadInfo(gg);
+                        if (gi != null && gi.TargetId != 0) allTargets.Add(gi.TargetId);
+                    }
+                    foreach (var pic in builtPics)
+                    {
+                        var inf = ReadInfo(pic);
+                        if (inf == null) continue;
+                        inf.BgN = CountBelow(slide, ZOf(pic), allTargets);
+                        WriteInfo(pic, inf);
+                    }
+                }
+                catch (Exception ex) { Log("bn recompute " + ex.Message); }
+            }
+
             Log("  [t] insert " + __sw.ElapsedMilliseconds + "ms");
+        }
+
+        /// <summary>玻璃下面压着几个"会被折进去"的形状。口径必须与 CheckBackdropStack 完全一致。</summary>
+        private static int CountBelow(dynamic slide, int glassZ, HashSet<int> allTargets)
+        {
+            int c = 0;
+            try
+            {
+                dynamic shapes = slide.Shapes;
+                int z = Math.Min(glassZ - 1, (int)shapes.Count);
+                for (int i = 1; i <= z; i++)
+                {
+                    dynamic s = shapes[i];
+                    if (IsGlass(s)) continue;
+                    int id = 0; try { id = (int)s.Id; } catch { }
+                    if (allTargets.Contains(id)) continue;
+                    c++;
+                }
+            }
+            catch { }
+            return c;
         }
 
         private class Placed
@@ -2518,6 +2630,13 @@ namespace LiquidGlassAddin
                 oldZs.Add(ZOf(g));
 
                 dynamic target = FindShapeById(slide, info.TargetId);
+                if (target == null)
+                {
+                    // 目标形状被删了（或者这张玻璃本来就没有目标）。不重建：
+                    // 重建会走 SendBehindText，把玻璃塞到背景图后面，看起来就是"消失了"。
+                    Log("skip rebuild glass " + (int)g.Id + " (目标不存在)");
+                    continue;
+                }
                 double l, t, w, h;
                 if (target != null)
                 {
@@ -2594,11 +2713,11 @@ namespace LiquidGlassAddin
         {
             dynamic slide = CurrentSlide();
             if (slide == null) return;
-            var glasses = GlassShapes(slide, true);
-            if (glasses.Count == 0) glasses = GlassShapes(slide, false);
+            var glasses = TargetGlasses();
             if (glasses.Count == 0)
             {
-                Msg("这一页没有玻璃。");
+                // 以前这里会退回"整页所有玻璃"，什么都没选点一下就全删了。太危险。
+                Msg("没选中玻璃。先点一下玻璃（或它下面的形状），再点「移除玻璃」。");
                 return;
             }
             foreach (var g in glasses)
@@ -2707,6 +2826,62 @@ namespace LiquidGlassAddin
             return null;
         }
 
+        /// <summary>按矩形找形状（排除玻璃）：复制整页 / 撤销重做之后，用位置把玻璃重新认回它的形状。</summary>
+        internal static dynamic FindShapeByRect(dynamic slide, double l, double t, double w, double h)
+        {
+            if (slide == null || w <= 0 || h <= 0) return null;
+            try
+            {
+                dynamic shapes = slide.Shapes;
+                for (int i = 1; i <= (int)shapes.Count; i++)
+                {
+                    dynamic s = shapes[i];
+                    if (IsGlass(s)) continue;
+                    try
+                    {
+                        if (!Moved((double)s.Left, (double)s.Top, (double)s.Width, (double)s.Height, l, t, w, h))
+                            return s;
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        /// <summary>
+        /// 玻璃被用户直接删掉（Del）时，被应用的形状还留着一层 100% 透明填充 ——
+        /// 看不见、点得到，像块玻璃一样的"幽灵"。这里把它恢复成应用之前的样子。
+        /// </summary>
+        private static void RestoreGhostShapes(dynamic slide, dynamic shapes, int n,
+            bool[] isGlassAt, int[] idAt, GlassInfo[] infoAt)
+        {
+            var targets = new HashSet<int>();
+            for (int i = 1; i <= n; i++)
+                if (infoAt[i] != null && infoAt[i].TargetId != 0) targets.Add(infoAt[i].TargetId);
+
+            for (int i = 1; i <= n; i++)
+            {
+                if (isGlassAt[i] || targets.Contains(idAt[i])) continue;
+                dynamic s = shapes[i];
+                string ap = "";
+                try { ap = Convert.ToString(s.Tags["LG_Applied"]); } catch { }
+                if (ap != "1") continue;
+
+                Dictionary<string, object> st = null;
+                try
+                {
+                    string raw = Convert.ToString(s.Tags["LG_Fill"]);
+                    if (!string.IsNullOrEmpty(raw)) st = Json.Read(raw) as Dictionary<string, object>;
+                }
+                catch { }
+                if (st != null) RestoreTargetLook(s, st);
+                try { s.Tags.Delete("LG_Applied"); } catch { }
+                try { s.Tags.Delete("LG_Fill"); } catch { }
+                Log("ghost shape restored " + idAt[i]);
+            }
+        }
+
         internal static List<dynamic> GlassShapes(dynamic slide, bool selectionOnly)
         {
             var list = new List<dynamic>();
@@ -2736,8 +2911,8 @@ namespace LiquidGlassAddin
                             if (IsGlass(s)) continue;
                             int sid = 0; try { sid = (int)s.Id; } catch { }
                             if (sid == 0) continue;
-                            var gs = GlassShapesOfTarget(slide, sid);
-                            if (gs.Count > 0) list.Add(gs[0]);
+                            dynamic g = TopGlassOfTarget(slide, sid);
+                            if (g != null) list.Add(g);
                         }
                     }
                     if (list.Count > 0) return list;
@@ -2751,6 +2926,50 @@ namespace LiquidGlassAddin
             }
             catch { }
             return list;
+        }
+
+        /// <summary>
+        /// 这次操作到底该作用在哪几块玻璃上。
+        /// 选中玻璃 → 就是它们；选中普通形状 → 它对应的那块玻璃；
+        /// 什么都没选 → 空（调用方自己决定要不要退回整页）。
+        /// 这里绝不"退回到页面上第一块玻璃"——那正是"改参数总改到前一块"的根源。
+        /// </summary>
+        internal static List<dynamic> TargetGlasses()
+        {
+            var list = new List<dynamic>();
+            try
+            {
+                dynamic sel = _app.ActiveWindow.Selection;
+                int type = (int)sel.Type;
+                if (type != 2 && type != 3) return list;
+                dynamic slide = null;
+                try { slide = _app.ActiveWindow.View.Slide; } catch { }
+                dynamic rng = sel.ShapeRange;
+                for (int i = 1; i <= (int)rng.Count; i++)
+                {
+                    dynamic s = rng[i];
+                    if (IsGlass(s)) { list.Add(s); continue; }
+                    int sid = 0; try { sid = (int)s.Id; } catch { }
+                    if (sid == 0 || slide == null) continue;
+                    dynamic g = TopGlassOfTarget(slide, sid);
+                    if (g != null) list.Add(g);
+                }
+            }
+            catch { }
+            return list;
+        }
+
+        /// <summary>同一个形状可能被好几块玻璃指着（复制残留）：取最上面那块，别拿到压在最底下的旧图。</summary>
+        internal static dynamic TopGlassOfTarget(dynamic slide, int targetId)
+        {
+            dynamic best = null;
+            int bestZ = -1;
+            foreach (var g in GlassShapesOfTarget(slide, targetId))
+            {
+                int z = ZOf(g);
+                if (z > bestZ) { bestZ = z; best = g; }
+            }
+            return best;
         }
 
         internal static List<dynamic> GlassShapesOfTarget(dynamic slide, int targetId)
@@ -2935,6 +3154,56 @@ namespace LiquidGlassAddin
         {
             _app = app;
             RemoveGlass();
+        }
+
+        /// <summary>测试用：改一次参数，走的是和点功能区数值框完全相同的链路。</summary>
+        public string SetParamWithApp(object app, string key, double shown)
+        {
+            _app = app;
+            PDef d = null;
+            foreach (var x in PDefs) if (x.Key == key) { d = x; break; }
+            if (d == null) return "没有参数 " + key;
+            int gid = 0;
+            var p = LoadPaneParams(out gid);
+            if (p == null) p = _last.Clone();
+            double v = Math.Max(d.Min, Math.Min(d.Max, shown * d.Scale));
+            ParamSet(p, d.Key, v);
+            p.Material = "";
+            string msg = LiveApply(p);
+            _rbId = gid;
+            return msg + " | 作用对象=" + gid;
+        }
+
+        /// <summary>测试用：报告当前选区被解析成了什么（选到错玻璃时一眼能看出来）。</summary>
+        public string ProbeWithApp(object app)
+        {
+            _app = app;
+            var sb = new StringBuilder();
+            try
+            {
+                dynamic sel = _app.ActiveWindow.Selection;
+                int type = (int)sel.Type;
+                sb.Append("selType=" + type);
+                if (type == 2 || type == 3)
+                {
+                    dynamic rng = sel.ShapeRange;
+                    sb.Append(" count=" + (int)rng.Count + " ids=");
+                    for (int i = 1; i <= (int)rng.Count; i++)
+                    {
+                        dynamic s = rng[i];
+                        sb.Append((int)s.Id + (IsGlass(s) ? "G" : "S") + ",");
+                    }
+                }
+            }
+            catch { }
+            dynamic fg = FirstSelectedGlass();
+            sb.Append(" firstGlass=" + (fg == null ? 0 : (int)fg.Id));
+            int pid = 0;
+            var pp = LoadPaneParams(out pid);
+            sb.Append(" paneId=" + pid + " paneBezel=" + (pp == null ? -1 : Math.Round(pp.bezel, 2)));
+            sb.Append(" targets=");
+            foreach (var g in TargetGlasses()) sb.Append((int)g.Id + ",");
+            return sb.ToString();
         }
 
         public void SetMaterialWithApp(object app, string name)
@@ -3385,7 +3654,7 @@ window.__lgRender=function(job){
             _profile = profile;
             // 清理放到后台：老版本泄漏的 profile 可能有好几 GB，同步删会让 PowerPoint 卡住
             string keep = profile;
-            ThreadPool.QueueUserWorkItem(delegate { CleanupProfiles(root, keep); });
+            ThreadPool.QueueUserWorkItem(delegate { KillOrphanBrowsers(); CleanupProfiles(root, keep); });
 
             var args = "--headless=new --remote-debugging-port=" + _port +
                        " --user-data-dir=\"" + profile + "\" --no-first-run --no-default-browser-check" +
@@ -3418,6 +3687,43 @@ window.__lgRender=function(job){
         }
 
         /// <summary>顺手清掉别的进程留下的浏览器 profile（一天以上没动过的），别越积越多。</summary>
+        /// <summary>
+        /// 杀掉"profile 的主人已经不在"的无头 Edge。
+        /// PowerPoint 被强杀或崩溃时它不会跟着退出，一个占几十 MB；实测攒到 135 个时，
+        /// 连 PowerPoint 启动都要好几分钟（整台机器都在被这些进程拖）。
+        /// 只认命令行里带 LiquidGlass\browser_&lt;PID&gt; 的进程，主人还活着的一律不动。
+        /// </summary>
+        private static void KillOrphanBrowsers()
+        {
+            try
+            {
+                var q = new System.Management.ManagementObjectSearcher(
+                    "SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name='msedge.exe'");
+                foreach (System.Management.ManagementBaseObject mo in q.Get())
+                {
+                    string cmd = Convert.ToString(mo["CommandLine"]);
+                    if (string.IsNullOrEmpty(cmd)) continue;
+                    if (cmd.IndexOf("LiquidGlass", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    int k = cmd.IndexOf("browser_", StringComparison.OrdinalIgnoreCase);
+                    if (k < 0) continue;
+                    int p = k + 8, owner = 0;
+                    while (p < cmd.Length && char.IsDigit(cmd[p])) { owner = owner * 10 + (cmd[p] - '0'); p++; }
+                    if (owner <= 0) continue;
+                    bool alive = false;
+                    try { Process.GetProcessById(owner); alive = true; } catch { }
+                    if (alive) continue;                       // 主人还在（就是现在这个 PowerPoint）
+                    try
+                    {
+                        int self = Convert.ToInt32(mo["ProcessId"]);
+                        Process.GetProcessById(self).Kill();
+                        Connect.Log("kill orphan browser " + self + " (owner " + owner + " 已退出)");
+                    }
+                    catch { }
+                }
+            }
+            catch (Exception ex) { Connect.Log("kill orphan browsers " + ex.Message); }
+        }
+
         private static void CleanupProfiles(string root, string keep)
         {
             int removed = 0;
