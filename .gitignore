@@ -1,0 +1,28 @@
+# ---- 构建产物 ----
+plugin/csaddin/bin/
+plugin/csaddin/obj/
+tools/pptest/bin/
+tools/pptest/obj/
+dist/
+
+# ---- 依赖（npm i 可恢复） ----
+node_modules/
+
+# ---- 运行/测试输出 ----
+out/
+*.log
+plugin/csaddin/_ribbon_check.xml
+
+# ---- 参考软件（商业软件安装目录，仅本机参考，不随仓库分发） ----
+别人的/
+
+# ---- 项目内部笔记 ----
+.workbuddy/
+
+# ---- 编辑器 / 系统 ----
+.vscode/
+.idea/
+*.user
+*.suo
+Thumbs.db
+desktop.ini
