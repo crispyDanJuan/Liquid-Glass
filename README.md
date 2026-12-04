@@ -14,7 +14,7 @@
 
 ![功能区](docs/images/ribbon.png)
 
-## 安装（给别人用的方式）
+## 安装
 
 1. 到 [Releases](../../releases) 下载 `液态玻璃-v3.5.zip`，解压到任意目录（**路径别带特殊符号**，中文可以）。
 2. 关掉 PowerPoint，双击 **`安装.bat`**。
