@@ -398,6 +398,7 @@ namespace LiquidGlassAddin
         private static bool _tickBusy;
         private static readonly Dictionary<string, DateTime> _dirty = new Dictionary<string, DateTime>();
         private static readonly Dictionary<string, int> _dirtyShape = new Dictionary<string, int>();
+        private static readonly List<int> _repairRebuild = new List<int>();   // 复制粘贴后需要"重新应用一遍"的玻璃
 
         private static void StartWatch()
         {
@@ -552,6 +553,24 @@ namespace LiquidGlassAddin
                     if (_autoDone != null) ApplyAuto(slide, slideW, slideH);
                     if (!_autoBusy && _dirty.Count > 0 && OldestDirtyMs() > 600) StartAuto(slide, slideW, slideH);
                 }
+
+                // 复制粘贴修好配对之后，重新截一次背景、按原参数重做玻璃：
+                // 复制出来的图片里烤的是"原来那块底"，不重做的话底永远不变
+                if (_repairRebuild.Count > 0)
+                {
+                    var list = new List<dynamic>();
+                    foreach (int id in _repairRebuild)
+                    {
+                        dynamic g = FindShapeById(slide, id);
+                        if (g != null && IsGlass(g)) list.Add(g);
+                    }
+                    _repairRebuild.Clear();
+                    if (list.Count > 0)
+                    {
+                        try { Rebuild(slide, list, null); }
+                        catch (Exception ex) { Log("repair rebuild " + ex.Message); }
+                    }
+                }
             }
             catch (Exception ex) { Log("watch " + ex.Message); }
             finally { _tickBusy = false; }
@@ -640,16 +659,45 @@ namespace LiquidGlassAddin
                     }
 
                     dynamic sh = shapes[i];
+                    dynamic newTarget = null;
                     if (best != 0)
                     {
-                        // 换绑到复制出来的那份形状上（复制时形状跟着一起被复制的情况）
-                        info.TargetId = best;
-                        info.Left = bestRect[0]; info.Top = bestRect[1];
-                        info.Width = bestRect[2]; info.Height = bestRect[3];
-                        taken.Add(best);
+                        // 复制时形状跟着一起被复制了 → 直接换绑到那份上
+                        newTarget = FindShapeById(slide, best);
+                        if (newTarget != null)
+                        {
+                            info.Left = bestRect[0]; info.Top = bestRect[1];
+                            info.Width = bestRect[2]; info.Height = bestRect[3];
+                        }
+                    }
+                    if (newTarget == null)
+                    {
+                        // 只复制了玻璃图片：把对应的普通形状也复制一份出来，
+                        // 位置尺寸对齐玻璃，再把玻璃重新应用一遍 —— 这样"底"是新的，
+                        // 文字也还在形状里（玻璃本身只是个图片，加不了字）
+                        dynamic orig = FindShapeById(slide, kv.Key);
+                        if (orig != null)
+                        {
+                            try
+                            {
+                                dynamic dup = orig.Duplicate();
+                                dup.Left = (float)box[0]; dup.Top = (float)box[1];
+                                dup.Width = (float)box[2]; dup.Height = (float)box[3];
+                                newTarget = dup;
+                                info.Left = box[0]; info.Top = box[1];
+                                info.Width = box[2]; info.Height = box[3];
+                            }
+                            catch (Exception ex) { Log("dup target " + ex.Message); }
+                        }
+                    }
+
+                    if (newTarget != null)
+                    {
+                        info.TargetId = (int)newTarget.Id;
+                        taken.Add(info.TargetId);
                         WriteInfo(sh, info);
-                        MarkDirty(slide, sh);
-                        Log("re-pair glass " + idAt[i] + " -> " + best);
+                        _repairRebuild.Add(idAt[i]);      // 稍后重新截背景 + 重新渲染
+                        Log("re-apply glass " + idAt[i] + " on target " + info.TargetId);
                     }
                     else
                     {
