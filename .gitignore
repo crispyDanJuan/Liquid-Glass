@@ -26,3 +26,6 @@ plugin/csaddin/_ribbon_check.xml
 *.suo
 Thumbs.db
 desktop.ini
+
+# ---- 临时对比图 ----
+.tmp/

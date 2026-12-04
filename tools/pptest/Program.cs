@@ -63,6 +63,7 @@ namespace pptest
                 if (Array.IndexOf(args, "scope") >= 0) return Scope(app);
                 if (Array.IndexOf(args, "stepui") >= 0) return StepUi(app);
                 if (Array.IndexOf(args, "recap") >= 0) return Recap(app);
+                if (Array.IndexOf(args, "copy") >= 0) return CopyTest(app);
                 if (Array.IndexOf(args, "matcheck") >= 0) return MatCheck(app);
                 if (Array.IndexOf(args, "flow2") >= 0) return Flow2(app);
 
@@ -443,7 +444,7 @@ namespace pptest
 
             Say("== 模拟用户点「选择窗格」（此时停靠区被我们占着）==");
             app.CommandBars.ExecuteMso("SelectionPane");
-            PumpIdle(3000);
+            PumpIdle(6000);
             ShotWindow(app, "p4-yield");
             return 0;
         }
@@ -975,6 +976,107 @@ namespace pptest
         }
 
         /// <summary>应用之后再往玻璃下面插形状，玻璃应自动重截背景把它折进去。</summary>
+        /* 复制粘贴：玻璃图片的 Tag 会跟着复制，tid 仍指着原件 —— 以前两张玻璃抢一个形状，
+           互相把对方拖到一处，看着像"复制出一堆但只渲染一张"。 */
+        private static int CopyTest(dynamic app)
+        {
+            dynamic pres = app.Presentations.Add();
+            pres.PageSetup.SlideWidth = 960; pres.PageSetup.SlideHeight = 540;
+            dynamic slide = pres.Slides.Add(1, 12);
+            slide.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540).Name = "BG";
+
+            dynamic card = slide.Shapes.AddShape(5, 200, 130, 320, 180);
+            card.Name = "Card";
+            card.Fill.ForeColor.RGB = 0x2B1E1B; card.Line.Visible = 0;
+            card.TextFrame.TextRange.Text = "COPY";
+            card.TextFrame.TextRange.Font.Size = 28;
+            card.TextFrame.TextRange.Font.Color.RGB = 0xFFFFFF;
+            card.Select();
+
+            var c = new LiquidGlassAddin.Connect();
+            c.InsertWithApp(app);
+            PumpIdle(1200);
+
+            dynamic g0 = FindGlass(slide);
+            Say("apply: glass id=" + (int)g0.Id + " tid=" + TidOf(g0) + " card=(" +
+                card.Left + "," + card.Top + ") shapes=" + slide.Shapes.Count);
+
+            /* --- 场景 1：玻璃 + 形状一起复制（Ctrl+C / Ctrl+V） --- */
+            Say("");
+            Say("== 场景1：玻璃和形状一起复制粘贴 ==");
+            int cid = (int)card.Id, gid = (int)g0.Id;
+            slide.Shapes.Range(new object[] { IndexOf(slide, gid), IndexOf(slide, cid) }).Copy();
+            dynamic pasted = slide.Shapes.Paste();
+            Say("  粘贴出 " + pasted.Count + " 个形状");
+            for (int i = 0; i < 160; i++) PumpIdle(150);      // 让 watch 跑几轮
+            PumpIdle(6000);                                  // 等自动重渲染贴回去
+
+            DumpGlasses(slide, "  之后");
+
+            /* 断言：形状位置有没有被拽走 */
+            Say("  原形状现在在 (" + card.Left + "," + card.Top + ")  期望 (200,130)");
+            // 手动「更新」一次：验证换绑后的玻璃能按自己的位置正确重渲染
+            c.UpdateWithApp(app);
+            PumpIdle(1500);
+            DumpGlasses(slide, "  更新后");
+            Shot(slide, "c1-copy-with-shape");
+
+            /* --- 场景 2：只复制玻璃 --- */
+            Say("");
+            Say("== 场景2：只复制玻璃图片（形状不跟） ==");
+            dynamic gA = FindGlass(slide);
+            int before = (int)slide.Shapes.Count;
+            gA.Copy();
+            slide.Shapes.Paste();
+            for (int i = 0; i < 160; i++) PumpIdle(150);
+            PumpIdle(6000);
+            Say("  形状数 " + before + " -> " + slide.Shapes.Count);
+            DumpGlasses(slide, "  之后");
+            Say("  原形状现在在 (" + card.Left + "," + card.Top + ")  期望 (200,130)");
+            Shot(slide, "c2-copy-glass-only");
+            return 0;
+        }
+
+        private static int IndexOf(dynamic slide, int id)
+        {
+            for (int i = 1; i <= (int)slide.Shapes.Count; i++)
+                if ((int)slide.Shapes[i].Id == id) return i;
+            return 0;
+        }
+
+        private static void DumpGlasses(dynamic slide, string tag)
+        {
+            var tids = new System.Collections.Generic.List<int>();
+            int n = 0;
+            for (int i = 1; i <= (int)slide.Shapes.Count; i++)
+            {
+                dynamic s = slide.Shapes[i];
+                if (Convert.ToString(s.Name) != "LiquidGlass") continue;
+                n++;
+                int tid = TidOf(s);
+                tids.Add(tid);
+                Say(tag + " glass#" + n + " id=" + s.Id + " tid=" + tid +
+                    " at(" + Math.Round((double)s.Left) + "," + Math.Round((double)s.Top) + ")");
+            }
+            var dup = new System.Collections.Generic.HashSet<int>();
+            var seen = new System.Collections.Generic.HashSet<int>();
+            foreach (var t in tids) if (t != 0 && !seen.Add(t)) dup.Add(t);
+            Say(tag + " 玻璃数=" + n + " 重复tid=" + (dup.Count == 0 ? "无" : string.Join(",", dup)));
+        }
+
+        private static int TidOf(dynamic glass)
+        {
+            try
+            {
+                string raw = Convert.ToString(glass.Tags["LG_Data"]);
+                int k = raw.IndexOf("\"tid\":");
+                if (k < 0) return -1;
+                int e = raw.IndexOfAny(new char[] { ',', '}' }, k + 6);
+                return int.Parse(raw.Substring(k + 6, e - k - 6));
+            }
+            catch { return -1; }
+        }
+
         private static int Recap(dynamic app)
         {
             dynamic pres = app.Presentations.Add();
@@ -1225,7 +1327,7 @@ namespace pptest
             PumpIdle(1200);
             ShotWindow(app, "g2-killed");
             Say("== 等 3 秒看是否自动装回来 ==");
-            PumpIdle(3000);
+            PumpIdle(6000);
             ShotWindow(app, "g3-back");
             return 0;
         }

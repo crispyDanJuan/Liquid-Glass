@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>LG_DISP</title>
+<style>body{margin:0;background:#202124}.row{display:flex}</style></head>
+<body>
+<script src="../../studio/engine.js"></script>
+<script>
+(function () {
+  'use strict';
+  const TW = 420, TH = 300, CW = 330, CH = 210, R = 40;
+
+  function makeBg(w, h) {
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const x = c.getContext('2d');
+    const g = x.createLinearGradient(0, 0, w, h);
+    g.addColorStop(0, '#0a2a5e'); g.addColorStop(.5, '#d0342c'); g.addColorStop(1, '#f4d03f');
+    x.fillStyle = g; x.fillRect(0, 0, w, h);
+    // 高对比细节：细白线 + 黑块，最能看出色散
+    x.fillStyle = '#fff';
+    for (let i = 0; i < w; i += 26) x.fillRect(i, 0, 3, h);
+    x.fillStyle = '#000';
+    for (let i = 13; i < w; i += 26) x.fillRect(i, 0, 3, h);
+    return c;
+  }
+
+  const base = {
+    x: TW / 2, y: TH / 2, w: CW, h: CH, r: R, corner: 2, shape: 0,
+    bezel: 16, thickness: 44, ior: 1.52, blur: 0,
+    edgeBend: .78, edgeAngle: 1.15, refract: 1.0, mag: .013,
+    dispersion: .5, dispDepth: 0, glowWidth: 3.2,
+    grain: .55, grainAngle: 0, grainScale: 1.31,
+    tint: .04, tintColor: [1, 1, 1], spec: 1.15,
+    shadow: .5, shadowY: 16, inner: .55, opacity: 1,
+    light: [-0.55, -0.83]
+  };
+
+  function tile(over, label) {
+    const cv = document.createElement('canvas'); cv.width = TW; cv.height = TH;
+    const ctx = cv.getContext('2d');
+    const bg = makeBg(TW, TH);
+    const lg = new LiquidGlass(document.createElement('canvas'));
+    lg.configure(TW, TH);
+    lg.setBackground({ type: 'image', el: bg });
+    lg.setCards([Object.assign({}, base, over)]);
+    lg.render(0);
+    ctx.drawImage(bg, 0, 0);
+    ctx.drawImage(lg.capture({ alpha: true, scale: 1 }), 0, 0);
+    ctx.font = 'bold 14px monospace'; ctx.fillStyle = '#fff';
+    ctx.fillText(label, 10, 20);
+    return cv;
+  }
+
+  const row = document.createElement('div'); row.className = 'row';
+  row.appendChild(tile({ dispersion: 0 }, 'dispersion=0'));
+  row.appendChild(tile({ dispersion: .5 }, 'dispersion=0.5 (默认)'));
+  row.appendChild(tile({ dispersion: 1.5 }, 'dispersion=1.5 (最大)'));
+  document.body.appendChild(row);
+  const row2 = document.createElement('div'); row2.className = 'row';
+  row2.appendChild(tile({ dispersion: 1.5, dispDepth: 0 }, 'dispDepth=0 范围最小'));
+  row2.appendChild(tile({ dispersion: 1.5, dispDepth: .5 }, 'dispDepth=0.5'));
+  row2.appendChild(tile({ dispersion: 1.5, dispDepth: 1 }, 'dispDepth=1 范围最大'));
+  document.body.appendChild(row2);
+  document.title = 'LG_DISP_DONE';
+})();
+</script>
+</body>
+</html>

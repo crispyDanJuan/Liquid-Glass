@@ -197,6 +197,31 @@ float sdShapeEx(vec2 p, vec2 b, float r, float n, float shape){
   return sdShape(p, b, r, n);
 }
 
+/* 形状外法线。圆角矩形走解析梯度：有限差分在角上会把方向"卡"成 45°，
+   整条 45° 线上的折射偏移方向相同，于是出现一道折痕（V 形亮线）。
+   其它形状本身光滑，1px 差分足够。 */
+vec2 gradShape(vec2 p, vec2 b, float r, float n, float shape){
+  if (shape < 0.5) {
+    vec2 q = abs(p) - b + r;
+    vec2 s = vec2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
+    if (q.x > 0.0 && q.y > 0.0) {
+      if (abs(n - 2.0) < 0.01) return normalize(q) * s;
+      vec2 gq = vec2(pow(q.x, n - 1.0), pow(q.y, n - 1.0));   // 超椭圆角：p-范数梯度
+      float L = length(gq);
+      return (L > 1e-6 ? gq / L : vec2(0.0, -1.0)) * s;
+    }
+    if (q.x > 0.0) return vec2(s.x, 0.0);
+    if (q.y > 0.0) return vec2(0.0, s.y);
+    return vec2(0.0, -1.0);
+  }
+  float eps = 1.0;
+  float sd0 = sdShapeEx(p, b, r, n, shape);
+  vec2 g = vec2(sdShapeEx(p + vec2(eps, 0.0), b, r, n, shape) - sd0,
+                sdShapeEx(p + vec2(0.0, eps), b, r, n, shape) - sd0);
+  float L = length(g);
+  return L > 1e-5 ? g / L : vec2(0.0, -1.0);
+}
+
 void main(){
   vec2 fragPx = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
   vec2 p = fragPx - uCenter;
@@ -224,21 +249,19 @@ void main(){
   float bezel = clamp(uBezel, 1.0, max(bezelCap, 1.0));
   float t = clamp(dist / bezel, 0.0, 1.0);
 
-  /* 形状外法线 */
-  float eps = max(1.5, bezel * 0.45);   // 角上平滑法线，避免对角接缝
-  vec2 g0 = vec2(
-    sdShapeEx(p + vec2(eps, 0.0), uHalf, uRadius, uCorner, uShape) - sd,
-    sdShapeEx(p + vec2(0.0, eps), uHalf, uRadius, uCorner, uShape) - sd
-  );
-  float glen = length(g0);
-  vec2 grad = glen > 1e-5 ? g0 / glen : vec2(0.0, -1.0);
+  /* 形状外法线（圆角矩形解析求解，角上连续） */
+  vec2 grad = gradShape(p, uHalf, uRadius, uCorner, uShape);
 
   /* band: 1 在轮廓线上 → 0 在倒角内侧 */
   float band = 1.0 - smoothstep(0.0, 1.0, t);
-  float thicknessK = uThickness / 40.0;
+  /* 折射率参与弯折强度：1.52 为基准（与以前完全一致），越密折得越狠 */
+  float thicknessK = uThickness / 40.0 * clamp((uIOR - 1.0) / 0.52, 0.25, 2.2);
 
   /* ---------- 曲面折射：坡面比倒角更宽，形成明显的透镜弯折带 ---------- */
-  float ur = clamp(dist / (bezel * 1.55), 0.0, 1.0);
+  /* 折射带宽度不能超过圆角半径：偏移曲线会在角上自交，出现折痕 */
+  float bandW = bezel * 1.55;
+  if (uRadius > 1.0) bandW = min(bandW, uRadius * 0.95);
+  float ur = clamp(dist / bandW, 0.0, 1.0);
   float slope = pow(1.0 - ur, uEdgeAngle);
   float bendPx = slope * bezel * uEdgeBend * 1.9 * thicknessK * uRefract;
   /* 折射偏移也有上限，否则会去采样画面外，边缘出现竖向条纹、看着像被压成了矩形 */
@@ -248,21 +271,28 @@ void main(){
   vec2 glPx = gl_FragCoord.xy;
   vec2 offUv = vec2(offPx.x, -offPx.y) / uRes;   // y-down 像素 → GL 的 v 方向
   vec2 baseUv = glPx / uRes;
-  float disp = uDispersion * 0.075 * (1.0 - uDispDepth * ur);
+
+  /* ---------- 彩虹色散：沿法线方向的横向分裂 ----------
+     以前是给折射偏移乘 (1±disp)，偏移本身在中心区域接近 0，乘完还是 0，
+     所以改了看不出变化。改成独立的像素偏移，强度只跟色散值和厚度有关。
+     "色散范围"控制它从轮廓往里延伸多深：0 = 只贴边一圈，1 = 整个倒角带 */
+  float reach = mix(0.45, 1.0, clamp(uDispDepth, 0.0, 1.0));
+  float dispPx = uDispersion * 9.0 * thicknessK * (1.0 - smoothstep(0.0, reach, ur));
+  vec2 dOffUv = -grad * dispPx / uRes;
   vec3 col;
 
   if (uBlurOn == 1) {
-    col.r = texture(uBlurTex, baseUv + offUv * (1.0 + disp)).r;
+    col.r = texture(uBlurTex, baseUv + offUv + dOffUv).r;
     col.g = texture(uBlurTex, baseUv + offUv).g;
-    col.b = texture(uBlurTex, baseUv + offUv * (1.0 - disp)).b;
+    col.b = texture(uBlurTex, baseUv + offUv - dOffUv).b;
     /* 边缘透镜带：这一圈几乎不模糊，只被强烈弯折 —— 玻璃厚度感的来源 */
     vec3 sharp = texture(uSharp, baseUv + offUv * 1.55).rgb;
     float lensBand = pow(1.0 - clamp(dist / (bezel * 1.35), 0.0, 1.0), 0.9);
     col = mix(col, sharp, clamp(lensBand, 0.0, 1.0) * 0.9);
   } else {
-    col.r = texture(uSharp, baseUv + offUv * (1.0 + disp)).r;
+    col.r = texture(uSharp, baseUv + offUv + dOffUv).r;
     col.g = texture(uSharp, baseUv + offUv).g;
-    col.b = texture(uSharp, baseUv + offUv * (1.0 - disp)).b;
+    col.b = texture(uSharp, baseUv + offUv - dOffUv).b;
   }
 
   /* ---------- 材质：提饱和而不是漂白 ---------- */

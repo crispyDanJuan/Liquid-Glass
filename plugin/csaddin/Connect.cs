@@ -463,17 +463,24 @@ namespace LiquidGlassAddin
                 var idAt = new int[n + 1];
                 var glassInfoAt = new GlassInfo[n + 1];
 
-                for (int i = 1; i <= n; i++)
+                for (int i = 1; i <= n; i++)                 // ① 收集：哪些是玻璃、各自的 Tag
+                {
+                    dynamic sh0 = shapes[i];
+                    try { idAt[i] = (int)sh0.Id; } catch { }
+                    if (!IsGlass(sh0)) continue;
+                    isGlassAt[i] = true;
+                    var inf = ReadInfo(sh0);
+                    if (inf != null) glassInfoAt[i] = inf;
+                }
+
+                // ② 复制/粘贴会把 Tag 一起复制，tid 还指着"原件" —— 先把配对修好，再谈跟随
+                RepairPairings(slide, shapes, n, isGlassAt, idAt, glassInfoAt);
+
+                for (int i = 1; i <= n; i++)                 // ③ 跟随：形状动玻璃动，玻璃动形状动
                 {
                     dynamic sh = shapes[i];
-                    try { idAt[i] = (int)sh.Id; } catch { }
-                    if (!IsGlass(sh)) continue;
-                    isGlassAt[i] = true;
-
-                    var info = ReadInfo(sh);
-                    if (info == null) continue;
-                    glassInfoAt[i] = info;
-                    if (info.TargetId == 0) continue;
+                    var info = glassInfoAt[i];
+                    if (info == null || info.TargetId == 0) continue;
                     dynamic target = FindShapeById(slide, info.TargetId);
                     if (target == null) continue;
 
@@ -548,6 +555,124 @@ namespace LiquidGlassAddin
             }
             catch (Exception ex) { Log("watch " + ex.Message); }
             finally { _tickBusy = false; }
+        }
+
+        /* ---- 复制粘贴的配对修复 ----
+           玻璃图片的 Tag 里存着目标形状的 id。复制粘贴时 PowerPoint 把 Tag 一起复制，
+           于是新玻璃仍然指着"原件"：两张玻璃抢同一个形状，一张把形状拖走、另一张跟着形状跑，
+           最后全叠在一处，看起来像"复制出一堆对象但只渲染了一张"。
+           修法：同一目标被多张玻璃认领时，位置和它一致的留下；其余的去找
+           "正好压在它下面、尺寸一致"的那份形状（复制时连形状一起复制的那张）；
+           实在找不到就断开（tid=0），宁可让它变静态图，也不能把别的形状拖走。 */
+        private static void RepairPairings(dynamic slide, dynamic shapes, int n,
+            bool[] isGlassAt, int[] idAt, GlassInfo[] infoAt)
+        {
+            // 非玻璃形状的矩形：用来找"和玻璃位置对得上的那个形状"
+            var rect = new Dictionary<int, double[]>();
+            for (int i = 1; i <= n; i++)
+            {
+                if (isGlassAt[i]) continue;
+                try
+                {
+                    dynamic s = shapes[i];
+                    rect[idAt[i]] = new double[] { (double)s.Left, (double)s.Top, (double)s.Width, (double)s.Height };
+                }
+                catch { }
+            }
+
+            // 每张玻璃的"卡片矩形"（图片去掉四边留白）
+            var inner = new Dictionary<int, double[]>();
+            for (int i = 1; i <= n; i++)
+            {
+                var inf = infoAt[i];
+                if (inf == null || !isGlassAt[i]) continue;
+                try
+                {
+                    dynamic s = shapes[i];
+                    double gl = (double)s.Left, gt = (double)s.Top, gw = (double)s.Width, gh = (double)s.Height;
+                    inner[i] = new double[] { gl + inf.PadL, gt + inf.PadT,
+                                              gw - inf.PadL - inf.PadR, gh - inf.PadT - inf.PadB };
+                }
+                catch { }
+            }
+
+            // ① 谁认领了谁：tid → 玻璃下标
+            var claims = new Dictionary<int, List<int>>();
+            for (int i = 1; i <= n; i++)
+            {
+                var inf = infoAt[i];
+                if (inf == null || inf.TargetId == 0 || !inner.ContainsKey(i)) continue;
+                if (!claims.ContainsKey(inf.TargetId)) claims[inf.TargetId] = new List<int>();
+                claims[inf.TargetId].Add(i);
+            }
+
+            var taken = new HashSet<int>();          // 已经被某张玻璃独占的目标
+            var owner = new Dictionary<int, int>();  // tid → 真正的主人
+            foreach (var kv in claims)
+            {
+                int pick = kv.Value[0];
+                double[] tr;
+                if (rect.TryGetValue(kv.Key, out tr))
+                    foreach (int i in kv.Value) if (NearRect(tr, inner[i])) { pick = i; break; }
+                owner[kv.Key] = pick;
+                taken.Add(kv.Key);
+            }
+
+            // ② 只有"同一个目标被多张玻璃认领"才动（单张的不去猜，免得误伤组合里的形状）
+            foreach (var kv in claims)
+            {
+                if (kv.Value.Count <= 1) continue;
+                int ownerIdx = owner[kv.Key];
+                foreach (int i in kv.Value)
+                {
+                    if (i == ownerIdx) continue;
+                    var info = infoAt[i];
+                    double[] box = inner[i];
+
+                    int best = 0;
+                    double[] bestRect = null;
+                    foreach (var r in rect)
+                    {
+                        if (r.Key == kv.Key) continue;        // 不去抢原件
+                        if (taken.Contains(r.Key)) continue;  // 已经被别的玻璃认领
+                        if (!NearRect(r.Value, box)) continue;
+                        best = r.Key; bestRect = r.Value; break;
+                    }
+
+                    dynamic sh = shapes[i];
+                    if (best != 0)
+                    {
+                        // 换绑到复制出来的那份形状上（复制时形状跟着一起被复制的情况）
+                        info.TargetId = best;
+                        info.Left = bestRect[0]; info.Top = bestRect[1];
+                        info.Width = bestRect[2]; info.Height = bestRect[3];
+                        taken.Add(best);
+                        WriteInfo(sh, info);
+                        MarkDirty(slide, sh);
+                        Log("re-pair glass " + idAt[i] + " -> " + best);
+                    }
+                    else
+                    {
+                        // 只有玻璃被复制、形状没跟过来：断开，别再拖别人的形状
+                        info.TargetId = 0;
+                        info.BgN = -1;
+                        WriteInfo(sh, info);
+                        Log("unpair glass " + idAt[i] + " (target " + kv.Key + " 不在这个位置)");
+                    }
+                }
+            }
+        }
+
+        private static bool NearRect(double[] r, double[] box)
+        {
+            return NearRect(r, box[0], box[1], box[2], box[3]);
+        }
+
+        private static bool NearRect(double[] r, double l, double t, double w, double h)
+        {
+            const double tol = 1.6;   // 点；粘贴是精确平移，1.6pt 足够容差
+            return Math.Abs(r[0] - l) <= tol && Math.Abs(r[1] - t) <= tol
+                && Math.Abs(r[2] - w) <= tol && Math.Abs(r[3] - h) <= tol;
         }
 
         /* ---- 背景过期检测：玻璃下面那一摞图层变了，就重截一次 ---- */
@@ -874,11 +999,12 @@ namespace LiquidGlassAddin
             if (t == 69) { shapeCode = 3; radiusPt = -1; return; }                          // 流程图·终止（胶囊）：半径按尺寸现算
             if (t == 5)                                                                    // 圆角矩形
             {
-                // 做成 iOS 那种"平滑圆角"（连续曲率）：半径给足 + 超椭圆指数抬高，
-                // 直边过渡到圆角没有硬折点，看起来才不像"圆角贴片"。
+                // 严格按 PowerPoint 的圆角半径来（Adjustments[1] × 短边）。
+                // 以前为了"平滑圆角"把半径抬到短边的 20%、再用超椭圆指数 4.5，
+                // 结果玻璃的角比形状的角大一圈、还在角上鼓出来 —— 看着就是"对不上"。
                 try { radiusPt = (double)shape.Adjustments[1] * shortSide; }
                 catch { radiusPt = shortSide * 0.12; }
-                radiusPt = Math.Max(radiusPt, shortSide * 0.20);
+                radiusPt = Math.Max(0, Math.Min(radiusPt, shortSide / 2));
                 shapeCode = 4;
                 return;
             }
@@ -910,8 +1036,9 @@ namespace LiquidGlassAddin
             double lim = Math.Min(cardW, cardH) / 2;
             if (shapeCode == 1 || shapeCode == 3) rr = lim;   // 椭圆 / 胶囊：半径跟着当前短边走
             int engineShape = shapeCode == 1 ? 1 : (shapeCode == 2 ? 2 : 0);
-            // 圆角矩形用"平滑圆角"（超椭圆指数 4.5）：曲率连续，不会像正圆弧那样在切点折一下
-            double cornerExp = shapeCode == 4 ? 4.5 : p.corner;
+            // 圆角矩形用正圆弧（指数 2），和 PowerPoint 的形状轮廓严格重合；
+            // 超椭圆会把角鼓出去，玻璃和形状就对不上了
+            double cornerExp = shapeCode == 4 ? 2.0 : p.corner;
             return new Dictionary<string, object>
             {
                 {"x", cx}, {"y", cy}, {"w", cardW}, {"h", cardH},

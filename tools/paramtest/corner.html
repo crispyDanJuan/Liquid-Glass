@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>LG_CORNER</title>
+<style>
+  body { margin: 0; background: #202124; }
+  .row { display: flex; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<script src="../../studio/engine.js"></script>
+<script>
+(function () {
+  'use strict';
+  const TW = 480, TH = 270;          // 每格大小
+  const CW = 360, CH = 190, R = 56;  // 卡片尺寸与圆角
+
+  function makeBg(w, h) {
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const x = c.getContext('2d');
+    const g = x.createLinearGradient(0, 0, w, h);
+    g.addColorStop(0, '#0b3d91'); g.addColorStop(.5, '#c0392b'); g.addColorStop(1, '#f1c40f');
+    x.fillStyle = g; x.fillRect(0, 0, w, h);
+    x.strokeStyle = 'rgba(255,255,255,.55)'; x.lineWidth = 1;
+    if (location.hash !== '#nogrid') {
+      for (let i = 0; i < w; i += 16) { x.beginPath(); x.moveTo(i, 0); x.lineTo(i, h); x.stroke(); }
+      for (let j = 0; j < h; j += 16) { x.beginPath(); x.moveTo(0, j); x.lineTo(w, j); x.stroke(); }
+    }
+    x.font = 'bold 28px sans-serif'; x.fillStyle = '#fff';
+    x.fillText('ROUNDED RECT', 40, h - 40);
+    return c;
+  }
+
+  const base = {
+    x: TW / 2, y: TH / 2, w: CW, h: CH, r: R, shape: 0,
+    bezel: 14, thickness: 44, ior: 1.52, blur: 0,
+    edgeBend: .78, edgeAngle: 1.15, refract: 1.0, mag: .013,
+    dispersion: .5, dispDepth: 0, glowWidth: 3.2,
+    grain: .55, grainAngle: 0, grainScale: 1.31,
+    tint: .04, tintColor: [1, 1, 1], spec: 1.15,
+    shadow: .5, shadowY: 16, inner: .55, opacity: 1,
+    light: [-0.55, -0.83]
+  };
+
+  /* 参考线：PowerPoint 圆角矩形 = 正圆弧，半径 R */
+  function refPath(ctx, cx, cy, w, h, r) {
+    const x = cx - w / 2, y = cy - h / 2;
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.arcTo(x + w, y, x + w, y + r, r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+    ctx.lineTo(x + r, y + h);
+    ctx.arcTo(x, y + h, x, y + h - r, r);
+    ctx.lineTo(x, y + r);
+    ctx.arcTo(x, y, x + r, y, r);
+    ctx.closePath();
+  }
+
+  function tile(cornerExp, label) {
+    const cv = document.createElement('canvas');
+    cv.width = TW; cv.height = TH;
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = '#202124'; ctx.fillRect(0, 0, TW, TH);
+
+    const img = new Image();
+    const bg = makeBg(TW, TH);
+
+    const lg = new LiquidGlass(document.createElement('canvas'));
+    lg.configure(TW, TH);
+    lg.setBackground({ type: 'image', el: bg });
+    lg.setCards([Object.assign({}, base, { corner: cornerExp })]);
+    lg.render(0);
+    const shot = lg.capture({ alpha: true, scale: 1 });
+
+    ctx.drawImage(bg, 0, 0);
+    ctx.drawImage(shot, 0, 0);
+
+    // 参考轮廓（正圆弧，红虚线）
+    ctx.save();
+    ctx.setLineDash([6, 4]); ctx.lineWidth = 1.5; ctx.strokeStyle = '#ff2d55';
+    refPath(ctx, TW / 2, TH / 2, CW, CH, R); ctx.stroke();
+    ctx.restore();
+
+    ctx.font = 'bold 15px monospace'; ctx.fillStyle = '#fff';
+    ctx.fillText(label, 12, 24);
+    return cv;
+  }
+
+  const wrap = document.createElement('div');
+  const r1 = document.createElement('div'); r1.className = 'row';
+  const r2 = document.createElement('div'); r2.className = 'row';
+  r1.appendChild(tile(2.0, 'corner=2.0  (正圆弧, 和参考线应完全重合)'));
+  r1.appendChild(tile(3.0, 'corner=3.0'));
+  r2.appendChild(tile(4.5, 'corner=4.5  ← 圆角矩形现在用的'));
+  r2.appendChild(tile(6.0, 'corner=6.0'));
+  wrap.appendChild(r1); wrap.appendChild(r2);
+  document.body.appendChild(wrap);
+  document.title = 'LG_CORNER_DONE';
+})();
+</script>
+</body>
+</html>

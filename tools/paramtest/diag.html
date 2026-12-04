@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>LG_DIAG</title>
+<style>body{margin:0;background:#202124}.row{display:flex}</style>
+</head>
+<body>
+<script src="../../studio/engine.js"></script>
+<script>
+(function () {
+  'use strict';
+  const TW = 480, TH = 270, CW = 360, CH = 190, R = 56;
+
+  function makeBg(w, h) {
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const x = c.getContext('2d');
+    const g = x.createLinearGradient(0, 0, w, h);
+    g.addColorStop(0, '#0b3d91'); g.addColorStop(.5, '#c0392b'); g.addColorStop(1, '#f1c40f');
+    x.fillStyle = g; x.fillRect(0, 0, w, h);
+    x.strokeStyle = 'rgba(255,255,255,.55)'; x.lineWidth = 1;
+    for (let i = 0; i < w; i += 16) { x.beginPath(); x.moveTo(i, 0); x.lineTo(i, h); x.stroke(); }
+    for (let j = 0; j < h; j += 16) { x.beginPath(); x.moveTo(0, j); x.lineTo(w, j); x.stroke(); }
+    return c;
+  }
+
+  const base = {
+    x: TW / 2, y: TH / 2, w: CW, h: CH, r: R, corner: 2, shape: 0,
+    bezel: 14, thickness: 44, ior: 1.52, blur: 0,
+    edgeBend: .78, edgeAngle: 1.15, refract: 1.0, mag: .013,
+    dispersion: .5, dispDepth: 0, glowWidth: 3.2,
+    grain: .55, grainAngle: 0, grainScale: 1.31,
+    tint: .04, tintColor: [1, 1, 1], spec: 1.15,
+    shadow: .5, shadowY: 16, inner: .55, opacity: 1,
+    light: [-0.55, -0.83]
+  };
+
+  function tile(over, label) {
+    const cv = document.createElement('canvas');
+    cv.width = TW; cv.height = TH;
+    const ctx = cv.getContext('2d');
+    const bg = makeBg(TW, TH);
+    const lg = new LiquidGlass(document.createElement('canvas'));
+    lg.configure(TW, TH);
+    lg.setBackground({ type: 'image', el: bg });
+    lg.setCards([Object.assign({}, base, over)]);
+    lg.render(0);
+    ctx.drawImage(bg, 0, 0);
+    ctx.drawImage(lg.capture({ alpha: true, scale: 1 }), 0, 0);
+    ctx.font = 'bold 15px monospace'; ctx.fillStyle = '#fff';
+    ctx.fillText(label, 12, 24);
+    return cv;
+  }
+
+  const cases = [
+    [{}, 'base corner=2'],
+    [{ spec: 0 }, 'spec=0'],
+    [{ refract: 0 }, 'refract=0'],
+    [{ thickness: 0, mag: 0 }, 'thickness=0 mag=0'],
+    [{ bezel: 4 }, 'bezel=4'],
+    [{ bezel: 40 }, 'bezel=40'],
+    [{ inner: 0 }, 'inner=0'],
+    [{ glowWidth: 6 }, 'glowWidth=6']
+  ];
+
+  for (let i = 0; i < cases.length; i += 2) {
+    const row = document.createElement('div'); row.className = 'row';
+    row.appendChild(tile(cases[i][0], cases[i][1]));
+    if (cases[i + 1]) row.appendChild(tile(cases[i + 1][0], cases[i + 1][1]));
+    document.body.appendChild(row);
+  }
+  document.title = 'LG_DIAG_DONE';
+})();
+</script>
+</body>
+</html>

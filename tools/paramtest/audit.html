@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>LG_AUDIT</title>
+<style>
+  body { margin: 0; background: #111; color: #ddd; font: 12px/1.5 monospace; }
+  #out { white-space: pre; padding: 10px; }
+</style>
+</head>
+<body>
+<pre id="out">running…</pre>
+<script src="../../studio/engine.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  const W = 960, H = 540;
+
+  /* 背景：渐变 + 硬边条纹 + 文字，高频细节多，任何采样偏移都会显现 */
+  function makeBg() {
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const x = c.getContext('2d');
+    const g = x.createLinearGradient(0, 0, W, H);
+    g.addColorStop(0, '#1b2b6b'); g.addColorStop(0.45, '#c0392b');
+    g.addColorStop(0.7, '#16a085'); g.addColorStop(1, '#f1c40f');
+    x.fillStyle = g; x.fillRect(0, 0, W, H);
+    for (let i = 0; i < 40; i++) {
+      x.fillStyle = i % 2 ? 'rgba(255,255,255,.85)' : 'rgba(0,0,0,.7)';
+      x.fillRect(i * 24, 0, 2, H);
+    }
+    x.font = 'bold 46px sans-serif'; x.fillStyle = '#fff';
+    x.fillText('Liquid Glass 0123456789', 60, 120);
+    x.font = 'bold 26px sans-serif'; x.fillStyle = '#ffe680';
+    x.fillText('REFraction / dispersion test', 60, 470);
+    for (let i = 0; i < 8; i++) {
+      x.beginPath();
+      x.arc(120 + i * 110, 300, 30 + i * 4, 0, Math.PI * 2);
+      x.fillStyle = ['#fff', '#0af', '#f60', '#0f8'][i % 4];
+      x.fill();
+    }
+    return c;
+  }
+
+  const BASE = {
+    x: 480, y: 270, w: 520, h: 300, r: 36, corner: 4, shape: 0,
+    bezel: 10, thickness: 44, ior: 1.52, blur: 0,
+    edgeBend: .78, edgeAngle: 1.15, refract: 1.0, mag: .013,
+    dispersion: .50, dispDepth: 0, glowWidth: 3.2,
+    grain: .55, grainAngle: 0, grainScale: 1.31,
+    tint: .04, tintColor: [1, 1, 1], spec: 1.15,
+    shadow: .50, shadowY: 16, inner: .55, opacity: 1,
+    light: [-0.55, -0.83]
+  };
+
+  const RANGE = [
+    ['bezel', 0, 120], ['refract', 0, 2.5], ['thickness', 0, 160], ['mag', -.06, .08],
+    ['blur', 0, 60], ['dispersion', 0, 1.5], ['dispDepth', 0, 1], ['edgeAngle', .5, 3],
+    ['tint', 0, 1], ['spec', 0, 2], ['glowWidth', 1, 6], ['grain', 0, 1],
+    ['grainAngle', -45, 45], ['grainScale', .5, 6], ['lightDeg', -135, 45], ['shadow', 0, 1]
+  ];
+
+  let renderer = null, bgImg = null;
+
+  function render(card) {
+    if (!renderer) renderer = new LiquidGlass(document.createElement('canvas'));
+    renderer.configure(W, H);
+    renderer.setBackground({ type: 'image', el: bgImg });
+    renderer.setCards([card]);
+    renderer.render(0);
+    const cv = renderer.capture({ alpha: true, scale: 1 });
+    const ctx = cv.getContext('2d');
+    return ctx.getImageData(0, 0, W, H).data;
+  }
+
+  function diff(a, b, box) {
+    let sum = 0, n = 0, max = 0, changed = 0, tot = 0;
+    const x0 = box ? box.x0 : 0, x1 = box ? box.x1 : W;
+    const y0 = box ? box.y0 : 0, y1 = box ? box.y1 : H;
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        const i = (y * W + x) * 4;
+        tot++;
+        const d = Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]);
+        if (d > 6) changed++;
+        sum += d / 3; n++;
+        if (d / 3 > max) max = d / 3;
+      }
+    }
+    return { mean: sum / n, max: max, pct: 100 * changed / tot };
+  }
+
+  function degToLight(d) {
+    const r = d * Math.PI / 180;
+    return [Math.cos(r), Math.sin(r)];
+  }
+
+  function card(over) {
+    const c = Object.assign({}, BASE, over);
+    if (over && over.lightDeg !== undefined) c.light = degToLight(over.lightDeg);
+    return c;
+  }
+
+  function run() {
+    const rows = [];
+    const box = { x0: Math.round(BASE.x - BASE.w / 2 - 50), x1: Math.round(BASE.x + BASE.w / 2 + 50),
+                  y0: Math.round(BASE.y - BASE.h / 2 - 50), y1: Math.round(BASE.y + BASE.h / 2 + 50) };
+    const base = render(card({}));
+
+    for (const [k, lo, hi] of RANGE) {
+      const a = render(card({ [k]: lo }));
+      const b = render(card({ [k]: hi }));
+      const d = diff(a, b, box);
+      const dd = diff(base, b, box);
+      rows.push({ key: k, lo, hi, mean: +d.mean.toFixed(2), max: +d.max.toFixed(1), pct: +d.pct.toFixed(2), dflt: +dd.mean.toFixed(2) });
+    }
+
+    // 单独测：色散在「大弧边」下是否更明显
+    const d2 = diff(
+      render(card({ dispersion: 0, bezel: 40 })),
+      render(card({ dispersion: 1.5, bezel: 40 })), box
+    );
+
+    const lines = rows.map(r =>
+      (r.key + '                    ').slice(0, 18) +
+      'lo/hi mean=' + String(r.mean).padStart(6) + '  max=' + String(r.max).padStart(6) +
+      '  px%=' + String(r.pct).padStart(5) + '  default→hi=' + String(r.dflt).padStart(6)
+    );
+    lines.push('dispersion@bezel40  mean=' + d2.mean.toFixed(2) + '  max=' + d2.max.toFixed(1) + '  px%=' + d2.pct.toFixed(2));
+
+    document.getElementById('out').textContent = 'AUDIT_START\n' + lines.join('\n') + '\nAUDIT_END';
+    document.title = 'LG_AUDIT_DONE';
+  }
+
+  const img = new Image();
+  img.onload = function () { bgImg = img; try { run(); } catch (e) {
+    document.getElementById('out').textContent = 'ERR ' + (e && (e.stack || e.message) || e);
+    document.title = 'LG_AUDIT_ERR';
+  } };
+  img.onerror = function () { document.getElementById('out').textContent = 'ERR bg load'; };
+  img.src = makeBg().toDataURL('image/png');
+})();
+</script>
+</body>
+</html>
