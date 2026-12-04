@@ -1,0 +1,933 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Liquid Glass Studio · PPT 液态玻璃</title>
+<style>
+  :root{
+    --bg:#f0f0f4; --panel:#ffffff; --line:#e5e5ea; --text:#1c1c1e; --sub:#75757c;
+    --accent:#0a84ff; --accent-soft:#e8f2ff; --radius:12px;
+  }
+  *{box-sizing:border-box;-webkit-font-smoothing:antialiased}
+  html,body{height:100%;margin:0}
+  body{
+    font:13px/1.5 -apple-system,"SF Pro SC","PingFang SC","Microsoft YaHei UI","Segoe UI",system-ui,sans-serif;
+    color:var(--text); background:var(--bg); display:flex; overflow:hidden;
+  }
+  /* ---------- 侧栏 ---------- */
+  aside{
+    width:308px; flex:0 0 308px; background:var(--panel); border-right:1px solid var(--line);
+    display:flex; flex-direction:column; height:100%;
+  }
+  .brand{
+    padding:16px 18px 12px; display:flex; align-items:center; gap:10px; border-bottom:1px solid var(--line);
+  }
+  .brand h1{font-size:14px;margin:0;font-weight:600;letter-spacing:.2px}
+  .brand small{display:block;font-size:11px;color:var(--sub);font-weight:400;margin-top:2px}
+  .logo{
+    width:26px;height:26px;border-radius:8px;flex:0 0 auto;
+    background:
+      radial-gradient(circle at 30% 25%, rgba(255,255,255,.95), rgba(255,255,255,.1) 55%),
+      conic-gradient(from 210deg,#7bd2ff,#b79bff,#ffb3d9,#ffe08a,#7bd2ff);
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.7), 0 2px 6px rgba(80,110,200,.28);
+  }
+  .scroll{flex:1;overflow-y:auto;padding:6px 0 12px}
+  .scroll::-webkit-scrollbar{width:8px}
+  .scroll::-webkit-scrollbar-thumb{background:#d8d8de;border-radius:4px;border:2px solid #fff}
+  section{padding:12px 18px 6px}
+  section h2{
+    font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--sub);
+    margin:0 0 10px;font-weight:600;display:flex;justify-content:space-between;align-items:center;
+  }
+  section h2 .hint{text-transform:none;letter-spacing:0;font-weight:400;font-size:11px;color:#a0a0a8}
+  .row{display:flex;gap:8px;align-items:center}
+  .row + .row{margin-top:8px}
+
+  /* 背景缩略图 */
+  .bgs{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+  .bg-thumb{
+    aspect-ratio:16/10;border-radius:8px;cursor:pointer;border:1.5px solid transparent;
+    background-size:cover;background-position:center;position:relative;overflow:hidden;
+  }
+  .bg-thumb.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+  .bg-thumb span{
+    position:absolute;left:3px;bottom:2px;font-size:9px;color:#fff;
+    text-shadow:0 1px 3px rgba(0,0,0,.7);letter-spacing:.02em;
+  }
+
+  /* 卡片列表 */
+  .chips{display:flex;flex-wrap:wrap;gap:6px}
+  .chip{
+    padding:5px 10px;border-radius:100px;background:#f4f4f7;border:1px solid transparent;
+    cursor:pointer;font-size:12px;color:#4a4a50;display:flex;align-items:center;gap:5px;
+  }
+  .chip.on{background:var(--accent-soft);border-color:#b9dcff;color:#0060cc;font-weight:500}
+  .chip .x{opacity:.4;font-size:14px;line-height:1}
+  .chip .x:hover{opacity:1;color:#ff3b30}
+  .btn{
+    border:1px solid var(--line);background:#fff;border-radius:9px;padding:7px 10px;
+    font:inherit;font-size:12px;cursor:pointer;color:var(--text);flex:1;transition:.15s;
+  }
+  .btn:hover{background:#fafafc;border-color:#d0d0d8}
+  .btn:active{transform:scale(.985)}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:500}
+  .btn.primary:hover{background:#0074e0}
+  .btn.ghost{background:transparent}
+
+  /* 滑块 */
+  .field{margin-bottom:11px}
+  .field label{display:flex;justify-content:space-between;font-size:12px;color:#3c3c42;margin-bottom:5px}
+  .field label b{font-weight:500;color:var(--sub);font-variant-numeric:tabular-nums}
+  input[type=range]{
+    -webkit-appearance:none;width:100%;height:3px;border-radius:2px;background:#e2e2e8;outline:none;margin:0;
+  }
+  input[type=range]::-webkit-slider-thumb{
+    -webkit-appearance:none;width:13px;height:13px;border-radius:50%;background:#fff;
+    border:.5px solid rgba(0,0,0,.12);box-shadow:0 1px 3px rgba(0,0,0,.22);cursor:pointer;
+  }
+  input[type=range]::-moz-range-thumb{
+    width:13px;height:13px;border-radius:50%;background:#fff;border:.5px solid rgba(0,0,0,.12);
+    box-shadow:0 1px 3px rgba(0,0,0,.22);cursor:pointer;
+  }
+
+  footer{border-top:1px solid var(--line);padding:12px 18px;display:grid;gap:8px;background:#fcfcfd}
+  footer .row .btn{font-size:12px}
+
+  /* ---------- 舞台 ---------- */
+  main{flex:1;display:flex;flex-direction:column;min-width:0}
+  .topbar{
+    height:44px;display:flex;align-items:center;gap:14px;padding:0 18px;border-bottom:1px solid var(--line);
+    background:rgba(255,255,255,.7);backdrop-filter:blur(20px);font-size:12px;color:var(--sub);
+  }
+  .topbar .dot{width:6px;height:6px;border-radius:50%;background:#34c759;display:inline-block;margin-right:6px}
+  .topbar .spacer{flex:1}
+  .topbar kbd{
+    font:11px/1 ui-monospace,monospace;background:#f0f0f4;border:1px solid #e0e0e6;border-bottom-width:2px;
+    padding:3px 5px;border-radius:4px;color:#5a5a62;
+  }
+  .stage{flex:1;display:flex;align-items:center;justify-content:center;padding:26px;min-height:0}
+  .board{
+    position:relative;box-shadow:0 20px 60px -20px rgba(20,25,50,.45), 0 0 0 1px rgba(0,0,0,.06);
+    border-radius:4px;overflow:hidden;max-width:100%;max-height:100%;
+  }
+  #gl{display:block;width:100%;height:100%;cursor:default}
+  .overlay{position:absolute;inset:0;pointer-events:none}
+  .sel{position:absolute;border:1.5px solid var(--accent);border-radius:2px;pointer-events:none}
+  .sel .h{
+    position:absolute;width:9px;height:9px;background:#fff;border:1.5px solid var(--accent);
+    border-radius:2px;pointer-events:auto;
+  }
+  .sel .h.nw{left:-5px;top:-5px;cursor:nwse-resize}
+  .sel .h.ne{right:-5px;top:-5px;cursor:nesw-resize}
+  .sel .h.sw{left:-5px;bottom:-5px;cursor:nesw-resize}
+  .sel .h.se{right:-5px;bottom:-5px;cursor:nwse-resize}
+  .toast{
+    position:fixed;left:50%;bottom:26px;transform:translate(-50%,20px);opacity:0;
+    background:rgba(28,28,30,.94);color:#fff;padding:10px 18px;border-radius:100px;font-size:12.5px;
+    transition:.28s cubic-bezier(.2,.8,.3,1);pointer-events:none;z-index:99;backdrop-filter:blur(10px);
+  }
+  .toast.on{opacity:1;transform:translate(-50%,0)}
+  .load{
+    position:absolute;inset:0;background:rgba(255,255,255,.72);backdrop-filter:blur(6px);
+    display:none;align-items:center;justify-content:center;flex-direction:column;gap:12px;
+    font-size:12.5px;color:#3c3c42;z-index:10;
+  }
+  .load.on{display:flex}
+  .spin{width:22px;height:22px;border:2px solid #d0d0d8;border-top-color:var(--accent);border-radius:50%;animation:sp .8s linear infinite}
+  @keyframes sp{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<aside>
+  <div class="brand">
+    <div class="logo"></div>
+    <h1>Liquid Glass Studio<small>iOS 26 液态玻璃 · PPT 素材工坊</small></h1>
+  </div>
+
+  <div class="scroll">
+    <section>
+      <h2>画布 <span class="hint" id="canvasSize">1920 × 1080</span></h2>
+      <div class="bgs" id="bgList"></div>
+      <div class="row" style="margin-top:9px">
+        <button class="btn" id="uploadBg">上传图片 / 视频背景</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>玻璃卡片</h2>
+      <div class="chips" id="cardList"></div>
+      <div class="row" style="margin-top:9px">
+        <button class="btn" id="addCard">＋ 新建玻璃</button>
+        <button class="btn" id="dupCard">复制</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>材质预设</h2>
+      <div class="chips" id="presetList"></div>
+    </section>
+
+    <section>
+      <h2>外观参数</h2>
+      <div id="sliders"></div>
+    </section>
+
+    <section>
+      <h2>光照</h2>
+      <div class="field">
+        <label>光源角度 <b id="lightVal">-55°</b></label>
+        <input type="range" id="light" min="-180" max="180" value="-55" step="1">
+      </div>
+      <label class="chip on" id="autoLight" style="font-size:12px">录制时自动流光</label>
+    </section>
+  </div>
+
+  <footer>
+    <div class="row">
+      <button class="btn" id="expPng">透明 PNG</button>
+      <button class="btn" id="expMp4">录制视频</button>
+    </div>
+    <button class="btn primary" id="expPptx">生成 PPT（含动态玻璃）</button>
+  </footer>
+</aside>
+
+<main>
+  <div class="topbar">
+    <span><span class="dot"></span>WebGL2 实时渲染</span>
+    <span class="spacer"></span>
+    <span>拖动移动 · 角点缩放 · <kbd>Del</kbd> 删除</span>
+  </div>
+  <div class="stage">
+    <div class="board" id="board">
+      <canvas id="gl"></canvas>
+      <div class="overlay" id="overlay"></div>
+      <div class="load" id="load"><div class="spin"></div><span id="loadTxt">处理中…</span></div>
+    </div>
+  </div>
+</main>
+
+<div class="toast" id="toast"></div>
+<input type="file" id="fileInput" accept="image/*,video/*" style="display:none">
+
+<script src="vendor/jszip.min.js"></script>
+<script src="vendor/pptxgen.bundle.js"></script>
+<script src="engine.js"></script>
+<script src="pptx.js"></script>
+<script>
+'use strict';
+
+/* ============================================================
+ * 预设
+ * ============================================================ */
+const BG_PRESETS = [
+  { name: '照片', file: 'assets/bg-photo.jpg' },
+  { name: '深夜蓝', base: '#070b18', layers: [
+      { type: 'radial', cx: .22, cy: .18, r: .95, stops: [[0, '#26428f'], [.45, '#131e45'], [1, 'rgba(7,11,24,0)']] },
+      { type: 'radial', cx: .85, cy: .82, r: .8, stops: [[0, '#7b3fa0'], [.5, '#33194d'], [1, 'rgba(7,11,24,0)']] },
+      { type: 'radial', cx: .62, cy: .12, r: .5, stops: [[0, 'rgba(90,190,255,.55)'], [1, 'rgba(7,11,24,0)']] }
+    ] },
+  { name: '暖夕', base: '#2a1208', layers: [
+      { type: 'radial', cx: .78, cy: .22, r: .8, stops: [[0, '#ffb347'], [.35, '#e2662d'], [1, 'rgba(42,18,8,0)']] },
+      { type: 'radial', cx: .18, cy: .85, r: .8, stops: [[0, '#8f2d4e'], [1, 'rgba(42,18,8,0)']] },
+      { type: 'linear', x0: 0, y0: 0, x1: 1, y1: 1, stops: [[0, 'rgba(255,236,190,.25)'], [1, 'rgba(0,0,0,.35)']] }
+    ] },
+  { name: '极光', base: '#04120f', layers: [
+      { type: 'radial', cx: .3, cy: .3, r: .9, stops: [[0, '#1fd1a5'], [.4, '#0b5f57'], [1, 'rgba(4,18,15,0)']] },
+      { type: 'radial', cx: .8, cy: .7, r: .85, stops: [[0, '#3b7bff'], [.5, '#132a63'], [1, 'rgba(4,18,15,0)']] },
+      { type: 'radial', cx: .55, cy: .95, r: .6, stops: [[0, 'rgba(180,255,220,.4)'], [1, 'rgba(4,18,15,0)']] }
+    ] },
+  { name: '雾白', base: '#f2f2f5', layers: [
+      { type: 'radial', cx: .2, cy: .1, r: .9, stops: [[0, '#ffffff'], [1, 'rgba(242,242,245,0)']] },
+      { type: 'radial', cx: .85, cy: .9, r: .8, stops: [[0, '#c9d4ea'], [1, 'rgba(242,242,245,0)']] },
+      { type: 'radial', cx: .6, cy: .5, r: .5, stops: [[0, 'rgba(255,214,224,.75)'], [1, 'rgba(242,242,245,0)']] }
+    ] },
+  { name: '霓虹', base: '#0a0414', layers: [
+      { type: 'radial', cx: .25, cy: .75, r: .8, stops: [[0, '#ff2d90'], [.4, '#5e0f47'], [1, 'rgba(10,4,20,0)']] },
+      { type: 'radial', cx: .78, cy: .22, r: .8, stops: [[0, '#00e5ff'], [.4, '#0a4a63'], [1, 'rgba(10,4,20,0)']] },
+      { type: 'radial', cx: .5, cy: .5, r: .55, stops: [[0, 'rgba(140,60,255,.55)'], [1, 'rgba(10,4,20,0)']] }
+    ] },
+  { name: '墨黑', base: '#111114', layers: [
+      { type: 'radial', cx: .5, cy: -.1, r: 1, stops: [[0, '#33333c'], [1, 'rgba(17,17,20,0)']] },
+      { type: 'linear', x0: 0, y0: 0, x1: .6, y1: 1, stops: [[0, 'rgba(255,255,255,.06)'], [1, 'rgba(0,0,0,.3)']] }
+    ] },
+  { name: '薄荷', base: '#eaf6f2', layers: [
+      { type: 'radial', cx: .15, cy: .2, r: .9, stops: [[0, '#ffffff'], [1, 'rgba(234,246,242,0)']] },
+      { type: 'radial', cx: .8, cy: .85, r: .85, stops: [[0, '#7ed9b5'], [1, 'rgba(234,246,242,0)']] }
+    ] },
+  { name: '暮紫', base: '#120a1c', layers: [
+      { type: 'radial', cx: .35, cy: .2, r: .85, stops: [[0, '#6d4bff'], [.4, '#2a1a5e'], [1, 'rgba(18,10,28,0)']] },
+      { type: 'radial', cx: .85, cy: .8, r: .75, stops: [[0, '#e0559b'], [1, 'rgba(18,10,28,0)']] }
+    ] }
+];
+
+const PRESETS = {
+  '标准玻璃': { r: 36, corner: 4, bezel: 28, thickness: 44, ior: 1.52, blur: 13, edgeBend: .78, dispersion: .50, tint: .04, spec: 1.15, shadow: .50, shadowY: 16, inner: .55, grain: .55, opacity: 1, tintColor: [1, 1, 1] },
+  '磨砂玻璃': { r: 28, corner: 4, bezel: 14, thickness: 20, ior: 1.35, blur: 40, edgeBend: .40, dispersion: .14, tint: .26, spec: .45, shadow: .34, shadowY: 10, inner: .72, grain: .85, opacity: 1, tintColor: [1, 1, 1] },
+  '水晶高透': { r: 40, corner: 5, bezel: 40, thickness: 82, ior: 1.62, blur: 4, edgeBend: 1.05, dispersion: .90, tint: .02, spec: 1.35, shadow: .56, shadowY: 18, inner: .25, grain: .30, opacity: 1, tintColor: [1, 1, 1] },
+  '烟熏深色': { r: 34, corner: 4, bezel: 28, thickness: 46, ior: 1.45, blur: 22, edgeBend: .70, dispersion: .28, tint: .50, spec: .75, shadow: .60, shadowY: 16, inner: .60, grain: .60, opacity: 1, tintColor: [.10, .12, .18] },
+  '胶囊按钮': { r: 999, corner: 2, bezel: 15, thickness: 26, ior: 1.42, blur: 20, edgeBend: .58, dispersion: .30, tint: .10, spec: 1.20, shadow: .40, shadowY: 8, inner: .35, grain: .35, opacity: 1, tintColor: [1, 1, 1] },
+  '白雾面板': { r: 30, corner: 4, bezel: 18, thickness: 30, ior: 1.30, blur: 34, edgeBend: .45, dispersion: .18, tint: .60, spec: .60, shadow: .28, shadowY: 12, inner: .45, grain: .75, opacity: 1, tintColor: [1, 1, 1] },
+  '冰晶': { r: 42, corner: 5.5, bezel: 34, thickness: 60, ior: 1.58, blur: 8, edgeBend: .90, dispersion: 1.30, tint: .06, spec: 1.35, shadow: .50, shadowY: 14, inner: .35, grain: .45, opacity: 1, tintColor: [.86, .94, 1.0] },
+  '液态金属': { r: 32, corner: 4.5, bezel: 36, thickness: 62, ior: 1.48, blur: 6, edgeBend: 1.05, dispersion: .25, tint: .55, spec: 1.50, shadow: .55, shadowY: 16, inner: .50, grain: .25, opacity: 1, tintColor: [.60, .65, .72] },
+  '玻璃砖': { r: 24, corner: 3.4, bezel: 56, thickness: 92, ior: 1.55, blur: 16, edgeBend: 1.30, dispersion: .60, tint: .05, spec: .95, shadow: .62, shadowY: 20, inner: .65, grain: .50, opacity: 1, tintColor: [1, 1, 1] }
+};
+
+const SLIDERS = [
+  { key: 'w', label: '宽度', min: 120, max: 1800, step: 2, unit: 'px' },
+  { key: 'h', label: '高度', min: 60, max: 1000, step: 2, unit: 'px' },
+  { key: 'r', label: '圆角', min: 0, max: 300, step: 1, unit: 'px' },
+  { key: 'bezel', label: '倒角宽度', min: 2, max: 70, step: 1, unit: 'px' },
+  { key: 'thickness', label: '玻璃厚度', min: 0, max: 120, step: 1 },
+  { key: 'ior', label: '折射率 IOR', min: 1, max: 2.2, step: .01 },
+  { key: 'blur', label: '背景模糊', min: 0, max: 60, step: .5, unit: 'px' },
+  { key: 'edgeBend', label: '边缘弯折', min: 0, max: 1.8, step: .01 },
+  { key: 'dispersion', label: '色散', min: 0, max: 1.5, step: .01 },
+  { key: 'tint', label: '着色', min: 0, max: 1, step: .01 },
+  { key: 'spec', label: '高光', min: 0, max: 2, step: .01 },
+  { key: 'inner', label: '内阴影', min: 0, max: 1, step: .01 },
+  { key: 'shadow', label: '外投影', min: 0, max: 1, step: .01 },
+  { key: 'shadowY', label: '投影距离', min: -20, max: 70, step: 1, unit: 'px' },
+  { key: 'grain', label: '表面颗粒', min: 0, max: 1, step: .01 },
+  { key: 'opacity', label: '不透明度', min: .2, max: 1, step: .01 }
+];
+
+/* ============================================================
+ * 状态
+ * ============================================================ */
+const state = {
+  W: 1920, H: 1080,
+  bgIndex: 0,
+  bg: BG_PRESETS[0],
+  light: -55,
+  autoLight: true,
+  cards: [],
+  selected: 0,
+  bgImage: null,
+  bgVideo: null
+};
+
+let uid = 1;
+function makeCard(over) {
+  return Object.assign({
+    id: uid++, name: '玻璃 ' + (state.cards.length + 1),
+    x: state.W / 2, y: state.H / 2, w: 720, h: 400,
+    vx: 0, vy: 0,
+    ...PRESETS['标准玻璃']
+  }, over || {});
+}
+
+let gl;
+try {
+  gl = new LiquidGlass(document.getElementById('gl'));
+  gl.configure(state.W, state.H);
+} catch (e) {
+  document.body.innerHTML = '<div style="margin:auto;padding:40px;font:14px/1.8 system-ui;color:#333;max-width:520px">'
+    + '<h2 style="font-size:18px">浏览器不支持 WebGL2</h2>'
+    + '<p>请用较新版本的 Chrome / Edge / Firefox 打开本页面。若仍然失败，可能是显卡驱动被禁用，'
+    + '可在 Chrome 地址栏打开 <code>chrome://gpu</code> 查看。</p>'
+    + '<p style="color:#999">' + e.message + '</p></div>';
+  throw e;
+}
+
+state.cards.push(makeCard({ x: 700, y: 520, w: 760, h: 420 }));
+state.cards.push(makeCard(Object.assign({}, PRESETS['胶囊按钮'], { x: 1380, y: 420, w: 390, h: 118, name: '胶囊' })));
+
+/* ============================================================
+ * UI 构建
+ * ============================================================ */
+const $ = s => document.querySelector(s);
+
+function buildBgList() {
+  const box = $('#bgList');
+  box.innerHTML = '';
+  BG_PRESETS.forEach((b, i) => {
+    const d = document.createElement('div');
+    d.className = 'bg-thumb' + (i === state.bgIndex ? ' on' : '');
+    // 用同样的图层定义生成缩略图
+    if (b.file) {
+      d.style.backgroundImage = 'url(' + b.file + ')';
+    } else {
+      const c = document.createElement('canvas');
+      c.width = 128; c.height = 80;
+      paintBgLayers(c.getContext('2d'), b, 128, 80);
+      d.style.backgroundImage = 'url(' + c.toDataURL() + ')';
+    }
+    d.innerHTML = '<span>' + b.name + '</span>';
+    d.onclick = () => applyBg(i);
+    box.appendChild(d);
+  });
+}
+
+function applyBg(i) {
+  const b = BG_PRESETS[i];
+  state.bgIndex = i; state.bgVideo = null;
+  if (b.file) {
+    const img = new Image();
+    img.onload = () => {
+      state.bgImage = img;
+      state.bg = { type: 'image', el: img };
+      gl.setBackground(state.bg);
+    };
+    img.src = b.file;
+  } else {
+    state.bgImage = null; state.bg = b;
+    gl.setBackground(b);
+  }
+  buildBgList();
+}
+
+function paintBgLayers(c, bg, W, H) {
+  c.fillStyle = bg.base; c.fillRect(0, 0, W, H);
+  for (const L of bg.layers) {
+    let g;
+    if (L.type === 'radial') g = c.createRadialGradient(L.cx * W, L.cy * H, 0, L.cx * W, L.cy * H, L.r * Math.max(W, H));
+    else g = c.createLinearGradient(L.x0 * W, L.y0 * H, L.x1 * W, L.y1 * H);
+    for (const [p, col] of L.stops) g.addColorStop(p, col);
+    c.fillStyle = g; c.fillRect(0, 0, W, H);
+  }
+}
+
+function card() { return state.cards[state.selected]; }
+
+function buildCardList() {
+  const box = $('#cardList');
+  box.innerHTML = '';
+  state.cards.forEach((c, i) => {
+    const el = document.createElement('div');
+    el.className = 'chip' + (i === state.selected ? ' on' : '');
+    el.innerHTML = '<span>' + c.name + '</span>';
+    if (state.cards.length > 1) {
+      const x = document.createElement('span');
+      x.className = 'x'; x.textContent = '×';
+      x.onclick = e => { e.stopPropagation(); state.cards.splice(i, 1); state.selected = Math.max(0, i - 1); buildCardList(); syncSliders(); };
+      el.appendChild(x);
+    }
+    el.onclick = () => { state.selected = i; buildCardList(); syncSliders(); };
+    box.appendChild(el);
+  });
+}
+
+function buildPresets() {
+  const box = $('#presetList');
+  box.innerHTML = '';
+  Object.keys(PRESETS).forEach(k => {
+    const el = document.createElement('div');
+    el.className = 'chip';
+    el.textContent = k;
+    el.onclick = () => {
+      const c = card();
+      Object.assign(c, JSON.parse(JSON.stringify(PRESETS[k])));
+      syncSliders();
+    };
+    box.appendChild(el);
+  });
+}
+
+function buildSliders() {
+  const box = $('#sliders');
+  box.innerHTML = '';
+  SLIDERS.forEach(s => {
+    const f = document.createElement('div');
+    f.className = 'field';
+    f.innerHTML = '<label>' + s.label + ' <b></b></label><input type="range" min="' + s.min + '" max="' + s.max + '" step="' + s.step + '">';
+    const input = f.querySelector('input');
+    const b = f.querySelector('b');
+    input.dataset.key = s.key;
+    input.oninput = () => {
+      const c = card(); if (!c) return;
+      c[s.key] = parseFloat(input.value);
+      b.textContent = fmt(s, c[s.key]);
+      if (s.key === 'w' || s.key === 'h') syncOverlay();
+    };
+    box.appendChild(f);
+  });
+}
+
+function fmt(s, v) {
+  const n = (s.step < 1) ? (+v).toFixed(2) : Math.round(v);
+  return n + (s.unit || '');
+}
+
+function syncSliders() {
+  const c = card();
+  if (!c) return;
+  document.querySelectorAll('#sliders input').forEach(inp => {
+    const s = SLIDERS.find(x => x.key === inp.dataset.key);
+    inp.value = c[s.key];
+    inp.parentElement.querySelector('b').textContent = fmt(s, c[s.key]);
+  });
+}
+
+/* ---------- 选中框 ---------- */
+const overlay = $('#overlay');
+let selEl = null;
+function syncOverlay() {
+  const c = card();
+  if (!c) { if (selEl) selEl.remove(); selEl = null; return; }
+  if (!selEl) {
+    selEl = document.createElement('div');
+    selEl.className = 'sel';
+    ['nw', 'ne', 'sw', 'se'].forEach(k => {
+      const h = document.createElement('div');
+      h.className = 'h ' + k; h.dataset.dir = k;
+      selEl.appendChild(h);
+    });
+    overlay.appendChild(selEl);
+  }
+  const s = boardScale();
+  const x = (c.x - c.w / 2) * s, y = (c.y - c.h / 2) * s;
+  selEl.style.left = x + 'px'; selEl.style.top = y + 'px';
+  selEl.style.width = Math.max(0, c.w * s) + 'px';
+  selEl.style.height = Math.max(0, c.h * s) + 'px';
+}
+
+function boardScale() {
+  const r = $('#gl').getBoundingClientRect();
+  return r.width / state.W;
+}
+
+/* ============================================================
+ * 交互：拖动 / 缩放
+ * ============================================================ */
+const board = $('#board');
+let drag = null;
+
+board.addEventListener('pointerdown', e => {
+  const s = boardScale();
+  const r = board.getBoundingClientRect();
+  const px = (e.clientX - r.left) / s, py = (e.clientY - r.top) / s;
+  const dir = e.target.dataset && e.target.dataset.dir;
+  const c = card();
+  if (dir && c) {
+    drag = { mode: 'resize', dir, sx: e.clientX, sy: e.clientY, w0: c.w, h0: c.h, x0: c.x, y0: c.y };
+    board.setPointerCapture(e.pointerId);
+    return;
+  }
+  // 命中测试（从上层到下层）
+  for (let i = state.cards.length - 1; i >= 0; i--) {
+    const k = state.cards[i];
+    if (Math.abs(px - k.x) < k.w / 2 && Math.abs(py - k.y) < k.h / 2) {
+      state.selected = i; buildCardList(); syncSliders(); syncOverlay();
+      drag = { mode: 'move', px, py, cx: k.x, cy: k.y };
+      board.setPointerCapture(e.pointerId);
+      k.press = 1;
+      return;
+    }
+  }
+});
+
+board.addEventListener('pointermove', e => {
+  const s = boardScale();
+  const r = board.getBoundingClientRect();
+  const px = (e.clientX - r.left) / s, py = (e.clientY - r.top) / s;
+  if (!drag) {
+    const c = card();
+    board.style.cursor = 'default';
+    if (c && Math.abs(px - c.x) < c.w / 2 && Math.abs(py - c.y) < c.h / 2) board.style.cursor = 'grab';
+    return;
+  }
+  const c = card(); if (!c) return;
+  if (drag.mode === 'move') {
+    const dx = (e.clientX - r.left) / s - drag.px;
+    const dy = (e.clientY - r.top) / s - drag.py;
+    c.tx = drag.cx + dx; c.ty = drag.cy + dy;
+    c.x = c.tx; c.y = c.ty;
+    syncOverlay();
+  } else {
+    const dx = (e.clientX - drag.sx) / s, dy = (e.clientY - drag.sy) / s;
+    let w = drag.w0, h = drag.h0, x = drag.x0, y = drag.y0;
+    if (drag.dir.includes('e')) { w = Math.max(80, drag.w0 + dx * 2); x = drag.x0 + dx; }
+    if (drag.dir.includes('w')) { w = Math.max(80, drag.w0 - dx * 2); x = drag.x0 + dx; }
+    if (drag.dir.includes('s')) { h = Math.max(50, drag.h0 + dy * 2); y = drag.y0 + dy; }
+    if (drag.dir.includes('n')) { h = Math.max(50, drag.h0 - dy * 2); y = drag.y0 + dy; }
+    c.w = w; c.h = h; c.x = x; c.y = y;
+    syncOverlay(); syncSliders();
+  }
+});
+
+board.addEventListener('pointerup', e => {
+  if (drag && drag.mode === 'move') { const c = card(); if (c) c.press = 0; }
+  drag = null;
+});
+
+window.addEventListener('keydown', e => {
+  if ((e.key === 'Delete' || e.key === 'Backspace') && state.cards.length > 1 &&
+      !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) {
+    state.cards.splice(state.selected, 1);
+    state.selected = Math.max(0, state.selected - 1);
+    buildCardList(); syncSliders(); syncOverlay();
+  }
+});
+
+/* ============================================================
+ * 按钮
+ * ============================================================ */
+$('#addCard').onclick = () => {
+  const c = makeCard({ x: state.W / 2, y: state.H / 2, w: 600, h: 320 });
+  c.name = '玻璃 ' + (state.cards.length + 1);
+  state.cards.push(c); state.selected = state.cards.length - 1;
+  buildCardList(); syncSliders(); syncOverlay();
+};
+$('#dupCard').onclick = () => {
+  const src = card(); if (!src) return;
+  const c = makeCard(Object.assign({}, src, { x: src.x + 40, y: src.y + 40 }));
+  c.id = uid++; c.name = src.name + ' 副本';
+  state.cards.push(c); state.selected = state.cards.length - 1;
+  buildCardList(); syncSliders(); syncOverlay();
+};
+$('#uploadBg').onclick = () => $('#fileInput').click();
+
+/* 把任意图片/视频设为背景：上传、拖拽、Ctrl+V 粘贴（粘贴 PPT 截图最顺手） */
+function useMediaFile(f) {
+  if (!f) return;
+  const url = URL.createObjectURL(f);
+  if (f.type.startsWith('video')) {
+    const v = document.createElement('video');
+    v.src = url; v.muted = true; v.loop = true; v.playsInline = true;
+    v.onloadeddata = () => {
+      v.play();
+      state.bgVideo = v; state.bgImage = null;
+      state.bg = { type: 'video', el: v }; gl.setBackground(state.bg);
+      toast('视频背景已载入（导出时会逐帧合成）');
+    };
+  } else {
+    const img = new Image();
+    img.onload = () => {
+      state.bgImage = img; state.bgVideo = null;
+      state.bg = { type: 'image', el: img }; gl.setBackground(state.bg);
+      toast('背景已载入');
+    };
+    img.src = url;
+  }
+}
+
+window.addEventListener('paste', e => {
+  const items = [...((e.clipboardData && e.clipboardData.items) || [])];
+  const it = items.find(i => i.type && i.type.startsWith('image/'));
+  if (!it) return;
+  const f = it.getAsFile();
+  if (f) { useMediaFile(f); toast('已从剪贴板粘贴背景'); e.preventDefault(); }
+});
+
+board.addEventListener('dragover', e => e.preventDefault());
+board.addEventListener('drop', e => {
+  e.preventDefault();
+  const f = e.dataTransfer.files && e.dataTransfer.files[0];
+  if (f) useMediaFile(f);
+});
+
+$('#fileInput').onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  useMediaFile(f);
+  e.target.value = '';
+};
+
+const lightEl = $('#light');
+lightEl.oninput = () => {
+  state.light = +lightEl.value;
+  $('#lightVal').textContent = state.light + '°';
+};
+$('#autoLight').onclick = e => {
+  state.autoLight = !state.autoLight;
+  e.target.classList.toggle('on', state.autoLight);
+  e.target.style.opacity = state.autoLight ? 1 : .5;
+};
+
+function toast(msg, ms) {
+  const t = $('#toast');
+  t.textContent = msg; t.classList.add('on');
+  clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('on'), ms || 2200);
+}
+function busy(on, txt) {
+  $('#load').classList.toggle('on', on);
+  if (txt) $('#loadTxt').textContent = txt;
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+/* ============================================================
+ * 渲染循环
+ * ============================================================ */
+let t0 = performance.now();
+let recording = false;
+let paused = false;
+
+function renderAt(t) {
+
+  // 光照
+  let lightDeg = state.light;
+  if (state.autoLight) lightDeg = state.light + Math.sin(t * 1.05) * 38;
+  const la = lightDeg * Math.PI / 180;
+
+  const cards = state.cards.map((c, i) => {
+    // 悬浮 + 呼吸：让静态画面也保持"活着"
+    const ph = i * 1.7;
+    const driftY = Math.sin(t * 0.85 + ph) * 5.0;
+    const driftX = Math.cos(t * 0.62 + ph) * 3.5;
+    const breath = 1 + Math.sin(t * 1.25 + ph) * 0.006;
+    return Object.assign({}, c, {
+      x: c.x + driftX, y: c.y + driftY,
+      w: c.w * (c.squeeze ? (1 + c.squeeze) : 1) * breath,
+      h: c.h * (c.squeeze ? (1 - c.squeeze * 0.8) : 1) * breath,
+      light: [Math.cos(la), Math.sin(la)]
+    });
+  });
+  gl.setCards(cards);
+  gl.render(t * 1000);
+
+  // 拖拽挤压（速度驱动，做出液态感）
+  state.cards.forEach(c => {
+    if (c.tx !== undefined) {
+      const vx = (c.tx - c.x), vy = (c.ty - c.y);
+      const sp = Math.hypot(vx, vy);
+      c.squeeze = Math.min(sp * 0.0016 + (c.press ? 0.012 : 0), 0.09);
+    }
+  });
+  syncOverlay();
+}
+
+let playing = true;
+function frame(now) {
+  if (!paused) renderAt((now - t0) / 1000);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+/* ============================================================
+ * 导出
+ * ============================================================ */
+function dataURLtoBlob(d) {
+  const [h, b] = d.split(',');
+  const mime = h.match(/:(.*?);/)[1];
+  const bin = atob(b);
+  const u8 = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  return new Blob([u8], { type: mime });
+}
+function download(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+}
+
+function pickMime() {
+  const cands = [
+    'video/mp4;codecs=avc1.42E01E',
+    'video/mp4;codecs=avc1.4D401E',
+    'video/mp4',
+    'video/webm;codecs=vp9',
+    'video/webm'
+  ];
+  for (const m of cands) {
+    try { if (MediaRecorder.isTypeSupported(m)) return m; } catch (_) {}
+  }
+  return '';
+}
+
+/* 固定步长录制：动画相位由帧号决定，不依赖 GPU 实时帧率，保证任何机器导出都平滑 */
+async function recordVideo(seconds, fps) {
+  fps = fps || 30;
+  const mime = pickMime();
+  if (!mime) throw new Error('浏览器不支持视频录制');
+  const frames = Math.round(seconds * fps);
+  const stream = gl.canvas.captureStream(0);
+  const track = stream.getVideoTracks()[0];
+  const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 10000000 });
+  const chunks = [];
+  rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+  const done = new Promise(res => { rec.onstop = res; });
+  paused = true; recording = true;
+  rec.start();
+  const dt = 1000 / fps;
+  const start = performance.now();
+  for (let i = 0; i < frames; i++) {
+    renderAt(i / fps);
+    if (track.requestFrame) track.requestFrame();
+    const wait = start + (i + 1) * dt - performance.now();
+    if (wait > 2) await sleep(wait);
+  }
+  rec.stop();
+  await done;
+  recording = false; paused = false;
+  return { blob: new Blob(chunks, { type: mime.split(';')[0] }), mime, ext: mime.includes('mp4') ? 'mp4' : 'webm' };
+}
+
+$('#expPng').onclick = () => {
+  const out = gl.capture({ alpha: true });
+  out.toBlob(async b => {
+    download(b, 'liquid-glass.png');
+    // 同时导出背景底图，方便在 PPT 里对位
+    const bgOnly = gl.capture({ alpha: false });
+    toast('已导出透明玻璃层 PNG');
+  }, 'image/png');
+};
+
+$('#expMp4').onclick = async () => {
+  try {
+    busy(true, '正在录制 8 秒动态玻璃…');
+    await sleep(100);
+    const r = await recordVideo(8);
+    download(r.blob, 'liquid-glass.' + r.ext);
+    busy(false);
+    toast('视频已导出：' + r.ext.toUpperCase());
+  } catch (e) { busy(false); toast('录制失败：' + e.message, 4000); }
+};
+
+$('#expPptx').onclick = async () => {
+  try {
+    busy(true, '正在录制动态玻璃…');
+    await sleep(120);
+    const rec = await recordVideo(6);
+    busy(true, '正在合成 PPT…');
+    await sleep(60);
+
+    const bgCanvas = gl.bgCanvas;
+    const bgURL = bgCanvas.toDataURL('image/jpeg', 0.93);
+    const posterURL = gl.capture({ alpha: false }).toDataURL('image/jpeg', 0.9);
+    const glassURL = gl.capture({ alpha: true }).toDataURL('image/png');
+
+    const b64 = await blobToB64(rec.blob);
+    const blob = await window.buildPPTX({
+      W: state.W, H: state.H,
+      bgURL, posterURL, glassURL,
+      videoB64: b64,
+      ext: rec.ext,
+      cards: JSON.parse(JSON.stringify(state.cards))
+    });
+    download(blob, 'LiquidGlass.pptx');
+    busy(false);
+    toast('PPT 已生成，双击打开即可播放');
+  } catch (e) {
+    console.error(e); busy(false); toast('生成失败：' + e.message, 5000);
+  }
+};
+
+function blobToB64(blob) {
+  return new Promise(res => {
+    const r = new FileReader();
+    r.onload = () => res(String(r.result).split(',')[1]);
+    r.readAsDataURL(blob);
+  });
+}
+
+/* ============================================================
+ * 自动化接口（供脚本调用 / 导出演示）
+ * ============================================================ */
+window.__lg = {
+  state, gl,
+  setBg(i) { applyBg(i); },
+  setCards(cs) { state.cards = cs.map(c => Object.assign(makeCard(), c)); state.selected = 0; buildCardList(); syncSliders(); },
+  setAutoLight(v) { state.autoLight = v; },
+  capturePNG({ alpha = true } = {}) { return gl.capture({ alpha }).toDataURL('image/png'); },
+  bgPNG() { return gl.bgCanvas.toDataURL('image/png'); },
+  async record(sec) { const r = await recordVideo(sec); return await blobToB64(r.blob); },
+  async buildPPTX(noTiming) {
+    const rec = await recordVideo(6);
+    const b64 = await blobToB64(rec.blob);
+    const blob = await window.buildPPTX({
+      W: state.W, H: state.H,
+      bgURL: gl.bgCanvas.toDataURL('image/jpeg', 0.93),
+      posterURL: gl.capture({ alpha: false }).toDataURL('image/jpeg', 0.9),
+      glassURL: gl.capture({ alpha: true }).toDataURL('image/png'),
+      videoB64: b64, ext: rec.ext, noTiming: !!noTiming,
+      cards: JSON.parse(JSON.stringify(state.cards))
+    });
+    return await blob.arrayBuffer();
+  },
+  mime() { return pickMime(); }
+};
+
+/* ============================================================
+ * 插件模式（由 PowerPoint 加载项启动：?bridge=1）
+ * ============================================================ */
+const BRIDGE = new URLSearchParams(location.search).has('bridge');
+
+async function bridgeInit() {
+  try {
+    const r = await fetch('/bg', { cache: 'no-store' });
+    const blob = await r.blob();
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    await new Promise(res => { img.onload = res; img.src = url; });
+    state.bgImage = img;
+    state.bg = { type: 'image', el: img };
+    gl.setBackground(state.bg);
+    const bgSec = $('#bgList').closest('section');
+    if (bgSec) bgSec.style.display = 'none';
+    const upBtn = $('#uploadBg').closest('section');
+    if (upBtn) upBtn.style.display = 'none';
+  } catch (e) { /* 没有桥接就当作普通模式 */ }
+
+  const bar = document.createElement('div');
+  bar.id = 'bridgeBar';
+  bar.style.cssText = 'position:fixed;top:0;left:308px;right:0;height:52px;z-index:200;display:flex;align-items:center;gap:14px;'
+    + 'padding:0 18px;background:rgba(255,255,255,.92);backdrop-filter:blur(24px);border-bottom:1px solid #e5e5ea;font-size:12.5px;color:#3c3c42';
+  bar.innerHTML = '<b style="font-weight:600">已载入当前幻灯片</b>'
+    + '<span style="color:#8a8a90">调好玻璃后点右侧按钮，直接插回这一页</span>'
+    + '<span style="flex:1"></span>'
+    + '<label style="display:flex;align-items:center;gap:6px;cursor:pointer">'
+    + '<input type="checkbox" id="lgDyn" checked> 动态（6 秒循环）</label>'
+    + '<button id="lgApply" style="border:0;background:#0a84ff;color:#fff;border-radius:9px;padding:9px 18px;font:inherit;font-size:13px;cursor:pointer">应用到幻灯片</button>';
+  document.body.appendChild(bar);
+  const stage = $('.stage');
+  stage.style.paddingTop = '78px';
+  $('.topbar').style.marginTop = '52px';
+
+  $('#lgApply').onclick = async () => {
+    const btn = $('#lgApply');
+    btn.disabled = true;
+    const dyn = $('#lgDyn').checked;
+    try {
+      if (dyn) {
+        btn.textContent = '录制中 0%';
+        const rec = await recordVideo(6);
+        btn.textContent = '写回中…';
+        const data = await blobToB64(rec.blob);
+        await postApply({ kind: rec.ext === 'mp4' ? 'mp4' : 'webm', data });
+      } else {
+        btn.textContent = '写回中…';
+        const data = gl.capture({ alpha: false }).toDataURL('image/png').split(',')[1];
+        await postApply({ kind: 'png', data });
+      }
+      btn.textContent = '已插入 ✓';
+      btn.style.background = '#34c759';
+      setTimeout(() => { btn.disabled = false; btn.textContent = '应用到幻灯片'; btn.style.background = '#0a84ff'; }, 2600);
+    } catch (e) {
+      btn.textContent = '失败：' + e.message;
+      btn.style.background = '#ff3b30';
+      btn.disabled = false;
+    }
+  };
+}
+
+function postApply(body) {
+  return fetch('/apply', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  }).then(r => { if (!r.ok) throw new Error('桥接返回 ' + r.status); return r.json(); });
+}
+
+/* ---------- 初始化 ---------- */
+buildBgList(); buildCardList(); buildPresets(); buildSliders(); syncSliders();
+applyBg(state.bgIndex);
+if (BRIDGE) bridgeInit();
+window.addEventListener('resize', () => syncOverlay());
+document.addEventListener('DOMContentLoaded', () => {
+  // 让画布按容器等比缩放
+  const fit = () => {
+    const stage = $('.stage');
+    const pad = 52;
+    const availW = stage.clientWidth - pad, availH = stage.clientHeight - pad;
+    const s = Math.min(availW / state.W, availH / state.H);
+    board.style.width = (state.W * s) + 'px';
+    board.style.height = (state.H * s) + 'px';
+    syncOverlay();
+  };
+  fit(); window.addEventListener('resize', fit);
+});
+</script>
+</body>
+</html>
