@@ -1473,6 +1473,21 @@ namespace LiquidGlassAddin
                     dynamic s = rng[i];
                     if (IsGlass(s)) list.Add(s);
                 }
+                if (list.Count == 0)
+                {
+                    // 选中的是普通形状 → 换成它对应的玻璃（应用玻璃后形状在上面、点得到）
+                    dynamic slide = null;
+                    try { slide = _app.ActiveWindow.View.Slide; } catch { }
+                    for (int i = 1; slide != null && i <= (int)rng.Count; i++)
+                    {
+                        dynamic s = rng[i];
+                        if (IsGlass(s)) continue;
+                        int sid = 0; try { sid = (int)s.Id; } catch { }
+                        if (sid == 0) continue;
+                        var gs = GlassShapesOfTarget(slide, sid);
+                        if (gs.Count > 0) list.Add(gs[0]);
+                    }
+                }
             }
             catch { }
             return list;
@@ -1812,6 +1827,17 @@ namespace LiquidGlassAddin
                 {
                     dynamic s = rng[i];
                     if (IsGlass(s)) return s;
+                }
+                // 选中的是普通形状 → 认它对应的玻璃（应用玻璃后形状在上面，点得到）
+                dynamic slide = _app.ActiveWindow.View.Slide;
+                for (int i = 1; i <= (int)rng.Count; i++)
+                {
+                    dynamic s = rng[i];
+                    if (IsGlass(s)) continue;
+                    int sid = 0; try { sid = (int)s.Id; } catch { }
+                    if (sid == 0) continue;
+                    var gs = GlassShapesOfTarget(slide, sid);
+                    if (gs.Count > 0) return gs[0];
                 }
             }
             catch { }
@@ -2337,10 +2363,21 @@ namespace LiquidGlassAddin
             {
                 try { shape.Fill.Visible = 0; } catch { }
                 try { shape.Line.Visible = 0; } catch { }
+                return;
             }
-            else
+            // 没文字：不要整块隐藏 —— 藏起来的形状点不进去，用户就没法"先应用玻璃、再写字"。
+            // 改成实心但 100% 透明的填充：视觉上看不见，却点得到、双击能进文字编辑。
+            try
             {
-                try { shape.Visible = 0; } catch { }
+                shape.Fill.Visible = -1;
+                shape.Fill.Solid();
+                shape.Fill.ForeColor.RGB = 0xFFFFFF;
+                shape.Fill.Transparency = 1;
+                shape.Line.Visible = 0;
+            }
+            catch
+            {
+                try { shape.Visible = 0; } catch { }   // 图片之类没有 Fill 的，只能藏
             }
         }
 
@@ -2687,6 +2724,20 @@ namespace LiquidGlassAddin
                         {
                             dynamic s = rng[i];
                             if (IsGlass(s)) list.Add(s);
+                        }
+                    }
+                    if (list.Count == 0 && (type == 2 || type == 3))
+                    {
+                        // 选中的是"被应用了玻璃的普通形状"（形状在上面、点得到）→ 认它对应的玻璃
+                        dynamic rng2 = sel.ShapeRange;
+                        for (int i = 1; i <= (int)rng2.Count; i++)
+                        {
+                            dynamic s = rng2[i];
+                            if (IsGlass(s)) continue;
+                            int sid = 0; try { sid = (int)s.Id; } catch { }
+                            if (sid == 0) continue;
+                            var gs = GlassShapesOfTarget(slide, sid);
+                            if (gs.Count > 0) list.Add(gs[0]);
                         }
                     }
                     if (list.Count > 0) return list;

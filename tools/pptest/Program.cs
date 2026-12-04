@@ -64,6 +64,7 @@ namespace pptest
                 if (Array.IndexOf(args, "stepui") >= 0) return StepUi(app);
                 if (Array.IndexOf(args, "recap") >= 0) return Recap(app);
                 if (Array.IndexOf(args, "copy") >= 0) return CopyTest(app);
+                if (Array.IndexOf(args, "stack") >= 0) return StackTest(app);
                 if (Array.IndexOf(args, "matcheck") >= 0) return MatCheck(app);
                 if (Array.IndexOf(args, "flow2") >= 0) return Flow2(app);
 
@@ -1034,6 +1035,50 @@ namespace pptest
             DumpGlasses(slide, "  之后");
             Say("  原形状现在在 (" + card.Left + "," + card.Top + ")  期望 (200,130)");
             Shot(slide, "c2-copy-glass-only");
+            return 0;
+        }
+
+        /* 叠放：上面那块玻璃应该把下面那块折进去，而不是直接透视到背景 */
+        private static int StackTest(dynamic app)
+        {
+            dynamic pres = app.Presentations.Add();
+            pres.PageSetup.SlideWidth = 960; pres.PageSetup.SlideHeight = 540;
+            dynamic slide = pres.Slides.Add(1, 12);
+            slide.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540).Name = "BG";
+
+            dynamic under = slide.Shapes.AddShape(5, 180, 120, 320, 200);
+            under.Name = "Under";
+            under.Fill.ForeColor.RGB = 0x1B2B6B; under.Line.Visible = 0;
+            under.TextFrame.TextRange.Text = "UNDER";
+            under.TextFrame.TextRange.Font.Size = 28;
+            under.TextFrame.TextRange.Font.Color.RGB = 0xFFFFFF;
+            under.Select();
+
+            var c = new LiquidGlassAddin.Connect();
+            c.InsertWithApp(app);
+            PumpIdle(1200);
+            Say("下层玻璃: " + (int)FindGlass(slide).Id +
+                "  under Visible=" + under.Visible + " fillTrans=" + under.Fill.Transparency);
+
+            dynamic over = slide.Shapes.AddShape(5, 380, 200, 320, 200);
+            over.Name = "Over";
+            over.Fill.ForeColor.RGB = 0x6B1B2B; over.Line.Visible = 0;
+            // 故意不给文字：验证"应用后形状仍可点、可打字"（全透明填充而不是隐藏）
+            over.Select();
+
+            Say("== 在已有玻璃上面再应用一块 ==");
+            c.InsertWithApp(app);
+            PumpIdle(1500);
+            Say("  over Visible=" + over.Visible + " fillTrans=" + over.Fill.Transparency);
+
+            Say("  形状总数=" + slide.Shapes.Count);
+            for (int i = 1; i <= (int)slide.Shapes.Count; i++)
+            {
+                dynamic sh = slide.Shapes[i];
+                Say("   z=" + i + " " + sh.Name + " id=" + sh.Id + " vis=" + sh.Visible);
+            }
+            DumpGlasses(slide, "  玻璃");
+            Shot(slide, "s1-stack");
             return 0;
         }
 
