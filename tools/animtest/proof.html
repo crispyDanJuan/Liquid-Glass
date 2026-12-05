@@ -1,0 +1,50 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>LG_ANIM_PROOF</title>
+<style>html,body{margin:0;background:#000;overflow:hidden}canvas{display:block}</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<script src="../../studio/engine.js"></script>
+<script>
+(function () {
+  const W = 1920, H = 1080;
+  const c = document.getElementById('gl');
+  c.width = W; c.height = H;
+  const lg = new LiquidGlass(c);
+  lg.configure(W, H);
+  lg.setBackground({
+    type: 'layers', base: '#0b1020', grain: 0.28, grain: 0.28,
+    layers: [
+      { type: 'linear', x0: 0, y0: 0, x1: 1, y1: 1, stops: [[0, '#16305c'], [0.5, '#3a1f52'], [1, '#6b2140']] },
+      { type: 'radial', cx: 0.22, cy: 0.28, r: 0.42, stops: [[0, 'rgba(120,200,255,0.55)'], [1, 'rgba(120,200,255,0)']] },
+      { type: 'radial', cx: 0.78, cy: 0.72, r: 0.45, stops: [[0, 'rgba(255,150,90,0.5)'], [1, 'rgba(255,150,90,0)']] }
+    ]
+  });
+
+  /* 玻璃参数按产品里"标准玻璃"的比例给（2880 宽基准折算到 1920） */
+  const base = {
+    r: 54, corner: 4, bezel: 26, thickness: 64, ior: 1.52, blur: 0,
+    edgeBend: 0.90, edgeAngle: 1.15, refract: 1.0, mag: 0.013,
+    dispersion: 0.6, dispDepth: 0.35, glowWidth: 3.2,
+    grainAngle: 0, grainScale: 1.31, tint: 0.04, spec: 1.15,
+    shadow: 0.5, shadowY: 11, inner: 0.55, grain: 0.12, opacity: 1,
+    tintColor: [1, 1, 1], light: [-0.55, -0.83], shape: 0, rot: 0
+  };
+
+  window.__frame = function (t) {
+    const card = Object.assign({}, base);
+    card.w = 620; card.h = 380;
+    /* 曲线路径：左 → 右，纵向正弦；同时旋转 20°，模拟"平移 + 旋转" */
+    card.x = 300 + t * (W - 600);
+    card.y = H * 0.5 + Math.sin(t * Math.PI) * -120;
+    card.rot = t * 20 * Math.PI / 180;
+    lg.setCards([card]);
+    lg.render(0);
+    return c.toDataURL('image/jpeg', 0.92);
+  };
+  window.__ready = true;
+})();
+</script>
+</body>
+</html>

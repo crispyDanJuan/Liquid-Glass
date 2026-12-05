@@ -72,7 +72,7 @@ void main(){
 precision highp float;
 out vec4 o;
 uniform vec2 uRes, uCenter, uHalf;
-uniform float uRadius, uCorner, uShape;
+uniform float uRadius, uCorner, uShape, uRot;
 
 float hash21(vec2 p){
   p = fract(p * vec2(123.34, 456.21));
@@ -116,6 +116,8 @@ float sdShapeEx(vec2 p, vec2 b, float r, float n, float shape){
 
 void main(){
   vec2 p = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y) - uCenter;
+  /* 旋转：只转形状所在的局部坐标，背景采样仍在屏幕空间，折出来的才是"转过去的玻璃" */
+  if (uRot != 0.0) { float c = cos(-uRot), s = sin(-uRot); p = vec2(p.x * c - p.y * s, p.x * s + p.y * c); }
   float sd = sdShapeEx(p, uHalf, uRadius, uCorner, uShape);
   o = vec4(0.0, 0.0, 0.0, smoothstep(0.75, -0.75, sd));
 }`;
@@ -128,6 +130,7 @@ out vec4 o;
 uniform vec2  uRes;
 uniform vec2  uCenter;
 uniform vec2  uHalf;
+uniform float uRot;
 uniform float uRadius;
 uniform float uCorner;
 uniform float uShape;
@@ -237,6 +240,11 @@ vec2 gradShape(vec2 p, vec2 b, float r, float n, float shape){
 void main(){
   vec2 fragPx = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
   vec2 p = fragPx - uCenter;
+  /* 旋转：形状在局部坐标里算，背景仍在屏幕空间采样 —— 玻璃转过去时，
+     折进来看的必须是它新位置下面的画面，不能把背景跟着一起转。 */
+  float cr = cos(uRot), sr = sin(uRot);
+  vec2 pScr = p;
+  if (uRot != 0.0) p = vec2(p.x * cr + p.y * sr, -p.x * sr + p.y * cr);
   float sd = sdShapeEx(p, uHalf, uRadius, uCorner, uShape);
 
   /* ---------- 外侧：柔和投影 ---------- */
@@ -263,6 +271,9 @@ void main(){
 
   /* 形状外法线（圆角矩形解析求解，角上连续） */
   vec2 grad = gradShape(p, uHalf, uRadius, uCorner, uShape);
+  /* 法线在局部坐标里算出来，光照和折射偏移都要回到屏幕坐标才跟得上真实光向 */
+  vec2 gScr = grad;
+  if (uRot != 0.0) gScr = vec2(grad.x * cr - grad.y * sr, grad.x * sr + grad.y * cr);
 
   /* band: 1 在轮廓线上 → 0 在倒角内侧 */
   float band = 1.0 - smoothstep(0.0, 1.0, t);
@@ -278,7 +289,7 @@ void main(){
   float bendPx = slope * bezel * uEdgeBend * 1.9 * thicknessK * uRefract;
   /* 折射偏移也有上限，否则会去采样画面外，边缘出现竖向条纹、看着像被压成了矩形 */
   bendPx = min(bendPx, min(uHalf.x, uHalf.y) * 0.6);
-  vec2 offPx = -grad * bendPx - p * (uMag * thicknessK);
+  vec2 offPx = -gScr * bendPx - pScr * (uMag * thicknessK);
 
   vec2 glPx = gl_FragCoord.xy;
   vec2 offUv = vec2(offPx.x, -offPx.y) / uRes;   // y-down 像素 → GL 的 v 方向
@@ -296,7 +307,7 @@ void main(){
      分离量只有几个像素，范围从 28px 拉到 52px 看起来还是一样的。 */
   float splitPx = min(uDispersion * (7.0 + 15.0 * depth) * thicknessK, min(uHalf.x, uHalf.y) * 0.45);
   float dispPx = splitPx * (1.0 - smoothstep(reachPx * 0.30, reachPx, dist));
-  vec2 dOffUv = -grad * dispPx / uRes;
+  vec2 dOffUv = -gScr * dispPx / uRes;
   vec3 col;
 
   if (uBlurOn == 1) {
@@ -320,11 +331,11 @@ void main(){
   col = mix(col, uTintColor * (0.40 + 0.95 * lum), uTint);
 
   /* 底部内阴影（厚度） */
-  float innerDark = band * (0.30 + 0.70 * clamp(grad.y, 0.0, 1.0));
+  float innerDark = band * (0.30 + 0.70 * clamp(gScr.y, 0.0, 1.0));
   col *= 1.0 - uInner * 0.26 * innerDark;
 
   /* ---------- 边缘光：有方向的"管状"高光 ---------- */
-  float ndl  = dot(grad, uLight);
+  float ndl  = dot(gScr, uLight);
   float litS = pow(clamp(ndl, 0.0, 1.0), 1.35);
   float litD = pow(clamp(-ndl, 0.0, 1.0), 1.8);
   float fres = pow(band, uGlowWidth);
@@ -337,7 +348,7 @@ void main(){
   col += vec3(line * uSpec * (0.06 + 0.70 * litS));
 
   /* 顶部内侧细亮线：玻璃"壁厚"的收口 */
-  float topRim = (1.0 - smoothstep(0.0, 2.6, dist)) * clamp(-grad.y, 0.0, 1.0);
+  float topRim = (1.0 - smoothstep(0.0, 2.6, dist)) * clamp(-gScr.y, 0.0, 1.0);
   col += vec3(topRim * uSpec * 0.22);
 
   /* 表面纹理：真实玻璃不是纯色平面。
@@ -600,7 +611,8 @@ void main(){
         gl.viewport(0, 0, this.width, this.height);
 
         // 只绘制卡片附近区域
-        const pad = Math.max(card.blur + 90, 120);
+        let pad = Math.max(card.blur + 90, 120);
+        if (card.rot) pad += (Math.hypot(card.w, card.h) - Math.min(card.w, card.h)) / 2;
         const x0 = Math.max(0, Math.floor(card.x - card.w / 2 - pad));
         const y0 = Math.max(0, Math.floor(card.y - card.h / 2 - pad));
         const x1 = Math.min(this.width, Math.ceil(card.x + card.w / 2 + pad));
@@ -614,6 +626,7 @@ void main(){
         gl.uniform2f(U('uRes'), this.width, this.height);
         gl.uniform2f(U('uCenter'), card.x, card.y);
         gl.uniform2f(U('uHalf'), card.w / 2, card.h / 2);
+        gl.uniform1f(U('uRot'), card.rot || 0);
         gl.uniform1f(U('uRadius'), Math.min(card.r, Math.min(card.w, card.h) / 2));
         gl.uniform1f(U('uCorner'), card.corner ?? 4.0);
         gl.uniform1f(U('uShape'), card.shape != null ? card.shape : (card.ellipse ? 1.0 : 0.0));
@@ -685,6 +698,7 @@ void main(){
           if (card.visible === false) continue;
           gl.uniform2f(MU('uCenter'), card.x, card.y);
           gl.uniform2f(MU('uHalf'), card.w / 2, card.h / 2);
+          gl.uniform1f(MU('uRot'), card.rot || 0);
           gl.uniform1f(MU('uRadius'), Math.min(card.r, Math.min(card.w, card.h) / 2));
           gl.uniform1f(MU('uCorner'), card.corner ?? 4.0);
           gl.uniform1f(MU('uShape'), card.shape != null ? card.shape : (card.ellipse ? 1.0 : 0.0));
@@ -731,6 +745,7 @@ void main(){
           if (card.visible === false) continue;
           gl.uniform2f(MU('uCenter'), card.x, card.y);
           gl.uniform2f(MU('uHalf'), card.w / 2, card.h / 2);
+          gl.uniform1f(MU('uRot'), card.rot || 0);
           gl.uniform1f(MU('uRadius'), Math.min(card.r, Math.min(card.w, card.h) / 2));
           gl.uniform1f(MU('uCorner'), card.corner ?? 4.0);
           gl.uniform1f(MU('uShape'), card.shape != null ? card.shape : (card.ellipse ? 1.0 : 0.0));

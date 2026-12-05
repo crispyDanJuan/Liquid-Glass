@@ -3,6 +3,8 @@ plugin/csaddin/bin/
 plugin/csaddin/obj/
 tools/pptest/bin/
 tools/pptest/obj/
+tools/enctest/bin/
+tools/enctest/obj/
 dist/
 
 # ---- 依赖（npm i 可恢复） ----
@@ -26,6 +28,14 @@ plugin/csaddin/_ribbon_check.xml
 *.suo
 Thumbs.db
 desktop.ini
+
+# ---- 动画录制试验产物 ----
+tools/animtest/frames/
+tools/animtest/f1/
+tools/animtest/*.mp4
+tools/enctest/*.mp4
+tools/enctest/*.png
+tools/animtest/*.png
 
 # ---- 临时对比图 ----
 .tmp/
