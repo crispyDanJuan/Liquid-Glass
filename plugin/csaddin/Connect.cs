@@ -139,7 +139,7 @@ namespace LiquidGlassAddin
 
             // 色散范围（0 = 只贴边一条细线，1 = 伸到卡片里面一大片）。
             // 以前全部留 0，等于每个预设都只有 2px 的彩边，"范围"这个参数形同虚设。
-            d["标准玻璃"].dispDepth = .45;
+            d["标准玻璃"].dispDepth = .15;
             d["磨砂玻璃"].dispDepth = .30;
             d["水晶高透"].dispDepth = .55;
             d["烟熏深色"].dispDepth = .35;
@@ -196,7 +196,7 @@ namespace LiquidGlassAddin
             get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "LiquidGlass"); }
         }
 
-        private static string WorkDir
+        internal static string WorkDir
         {
             get
             {
@@ -237,6 +237,12 @@ namespace LiquidGlassAddin
       <button id=""LGRemove"" label=""移除"" size=""large"" imageMso=""Delete""
               onAction=""OnRemove"" screentip=""移除玻璃""
               supertip=""删掉玻璃并恢复形状原来的填充与线条。""/>
+      <button id=""LGZUp"" label=""上移一层"" size=""large"" imageMso=""BringForward""
+              onAction=""OnZUp"" screentip=""玻璃和它的形状一起上移一层""
+              supertip=""透明形状压在最上面，点玻璃点到的其实是它，所以系统自带的上移/下移只挪形状。用这两个按钮，玻璃和形状会一起动。""/>
+      <button id=""LGZDown"" label=""下移一层"" size=""large"" imageMso=""SendBackward""
+              onAction=""OnZDown"" screentip=""玻璃和它的形状一起下移一层""
+              supertip=""玻璃和它的形状作为一对一起下移，层级关系保持不变。""/>
     </group>
     <group id=""LGGroupMat"" label=""预设材质"">
       <menu id=""LGMat"" label=""材质"" size=""large"" imageMso=""ShapeStylesGallery""
@@ -411,10 +417,13 @@ namespace LiquidGlassAddin
         private static readonly Dictionary<string, DateTime> _dirty = new Dictionary<string, DateTime>();
         private static readonly Dictionary<string, int> _dirtyShape = new Dictionary<string, int>();
         private static readonly List<int> _repairRebuild = new List<int>();   // 复制粘贴后需要"重新应用一遍"的玻璃
+        private static readonly HashSet<int> _dupDone = new HashSet<int>();   // 已经补过形状的玻璃（防止每拍都补一个，形状越补越多）
         private static int _ghostTick;
         private static System.Windows.Forms.Timer _fast;                 // 拖动时的"跟手"定时器
         private static DateTime _fastQuiet = DateTime.MinValue;           // 最近一次"还有偏差"的时刻
         private static DateTime _fastStart = DateTime.MinValue;           // 快档启动时刻（兜底：最多跑 8 秒）
+        private static bool _dragLeadIsGlass;                              // 这次拖的是玻璃本身还是上面的形状
+        private static int _fastMoves, _fastErrLog;
         private static System.Windows.Forms.Timer _mouseWatch;            // 20ms 只看鼠标键状态，按下就开快档
         private static bool _wasDown;
         private static readonly List<FastPair> _fastPairs = new List<FastPair>();
@@ -471,7 +480,24 @@ namespace LiquidGlassAddin
             bool down = LeftDown();
             if (down == _wasDown) return;
             _wasDown = down;
-            if (!down) return;                       // 松开交给 _fast 自己按静默收尾
+            if (!down)
+            {
+                // 松手：快档把图片挪过了，Tag 里还是旧位置 —— 不补的话下一拍会判成"玻璃动了"，
+                // 反过来把形状拽回去。这里按形状（拖动的主导方）把记录对齐。
+                foreach (var fp in _fastPairs)
+                {
+                    try
+                    {
+                        var inf = ReadInfo(fp.Pic);
+                        if (inf == null) continue;
+                        inf.Left = (double)fp.Target.Left; inf.Top = (double)fp.Target.Top;
+                        inf.Width = (double)fp.Target.Width; inf.Height = (double)fp.Target.Height;
+                        WriteInfo(fp.Pic, inf);
+                    }
+                    catch { }
+                }
+                return;
+            }
             try
             {
                 dynamic slide = CurrentSlide();
@@ -481,6 +507,7 @@ namespace LiquidGlassAddin
                 {
                     _fastQuiet = DateTime.UtcNow; _fastStart = DateTime.UtcNow;
                     _fast.Start();
+                    _fastMoves = 0; _fastErrLog = 0;
                     Log("fast follow start pairs=" + _fastPairs.Count);
                 }
             }
@@ -494,6 +521,7 @@ namespace LiquidGlassAddin
             // 兜底：万一某个配对一直"追不上"（图片被锁、跨页…），别让 25ms 的循环一直占着 UI 线程
             if ((DateTime.UtcNow - _fastStart).TotalSeconds > 8) { try { _fast.Stop(); } catch { } _fastPairs.Clear(); return; }
             bool moved = false;
+            string err = null;
             foreach (var p in _fastPairs)
             {
                 try
@@ -507,10 +535,16 @@ namespace LiquidGlassAddin
                     p.Pic.Width = (float)nw; p.Pic.Height = (float)nh;
                     moved = true;
                 }
-                catch { }
+                catch (Exception ex) { err = ex.Message; }
             }
-            if (moved) _fastQuiet = DateTime.UtcNow;
-            else if ((DateTime.UtcNow - _fastQuiet).TotalMilliseconds > 600) { try { _fast.Stop(); } catch { } _fastPairs.Clear(); }
+            if (moved) { _fastQuiet = DateTime.UtcNow; _fastMoves++; }
+            if (err != null && _fastErrLog++ < 3) Log("fast tick err: " + err);
+            else if ((DateTime.UtcNow - _fastQuiet).TotalMilliseconds > 600)
+            {
+                try { _fast.Stop(); } catch { }
+                if (_fastMoves == 0) Log("fast follow: 0 moves（图片位置改不动，可能被 PowerPoint 挡住）");
+                _fastPairs.Clear();
+            }
         }
 
         /// <summary>鼠标按下时记下"正在被拖的形状 → 它的玻璃"，只跟这几对。</summary>
@@ -524,8 +558,19 @@ namespace LiquidGlassAddin
                 if (type != 2 && type != 3) return;
                 var ids = new HashSet<int>();
                 dynamic rng = sel.ShapeRange;
-                for (int i = 1; i <= (int)rng.Count; i++) { try { ids.Add((int)rng[i].Id); } catch { } }
+                bool anyGlass = false;
+                for (int i = 1; i <= (int)rng.Count; i++)
+                {
+                    try
+                    {
+                        dynamic s0 = rng[i];
+                        if (IsGlass(s0)) anyGlass = true;
+                        ids.Add((int)s0.Id);
+                    }
+                    catch { }
+                }
                 if (ids.Count == 0) return;
+                _dragLeadIsGlass = anyGlass;
                 foreach (dynamic g in GlassShapes(slide, false))
                 {
                     var info = ReadInfo(g);
@@ -677,9 +722,11 @@ namespace LiquidGlassAddin
                         // 形状已经在动了：开快档让玻璃贴上去（拖动时这条最先触发）
                         if (_fast != null && !_fast.Enabled && !mouseDown) { BuildFastPairs(slide); if (_fastPairs.Count > 0) { _fastQuiet = DateTime.UtcNow; _fastStart = DateTime.UtcNow; _fast.Start(); } }
                     }
-                    else if (glassMoved)
+                    else if (glassMoved && !(mouseDown && !_dragLeadIsGlass))
                     {
-                        // 用户拖的是玻璃 → 形状跟着走
+                        // 用户拖的是玻璃 → 形状跟着走。
+                        // 正在拖形状时不能走这条：快档刚把玻璃贴过去，Tag 还没更新，
+                        // 这里会以为"玻璃动了"，反过来把形状拽回玻璃那边 —— 就是拖不动的感觉。
                         try
                         {
                             target.Left = (float)cL; target.Top = (float)cT;
@@ -837,8 +884,10 @@ namespace LiquidGlassAddin
                         // 位置尺寸对齐玻璃，再把玻璃重新应用一遍 —— 这样"底"是新的，
                         // 文字也还在形状里（玻璃本身只是个图片，加不了字）
                         dynamic orig = FindShapeById(slide, kv.Key);
+                        if (orig != null && _dupDone.Contains(idAt[i])) orig = null;   // 补过一次就够了
                         if (orig != null)
                         {
+                            _dupDone.Add(idAt[i]);
                             try
                             {
                                 dynamic dup = orig.Duplicate();
@@ -887,6 +936,7 @@ namespace LiquidGlassAddin
         /* ---- 背景过期检测：玻璃下面那一摞图层变了，就重截一次 ---- */
         private static DateTime _recapAt;
         private static readonly List<int> _recapIds = new List<int>();
+        private static readonly List<int> _recapForce = new List<int>();   // 必须重截的玻璃 id（层级被挪过、下面的玻璃变了）
 
         /// <summary>
         /// 玻璃是"烤"进图片的：应用之后又在它下面插了形状/删了形状/改了层级，
@@ -898,25 +948,26 @@ namespace LiquidGlassAddin
         {
             if (slide == null || n <= 0) return;
 
-            // 目标形状不算"下面的图层"（它本来就被藏着，文字要留在玻璃上）
-            var targets = new HashSet<int>();
+            var targetIdx = new Dictionary<int, int>();
             for (int i = 1; i <= n; i++)
-                if (infoAt[i] != null && infoAt[i].TargetId != 0) targets.Add(infoAt[i].TargetId);
+                if (idAt[i] != 0) targetIdx[idAt[i]] = i;
 
-            var below = new int[n + 2];      // below[z] = z 及以下有几个"会被折进玻璃"的形状
+            var below = new int[n + 2];      // below[z] = z 及以下有几个非玻璃形状
             for (int i = 1; i <= n; i++)
-            {
-                bool count = !isGlassAt[i] && !targets.Contains(idAt[i]);
-                below[i] = below[i - 1] + (count ? 1 : 0);
-            }
+                below[i] = below[i - 1] + (isGlassAt[i] ? 0 : 1);
 
             bool need = false;
             _recapIds.Clear();
             for (int i = 1; i <= n; i++)
             {
                 var info = infoAt[i];
-                if (info == null || info.BgN < 0) continue;      // 老玻璃没有这个记录，不去猜
-                if (below[i - 1] != info.BgN) { need = true; _recapIds.Add(i); }
+                if (info == null) continue;
+                if (_recapForce.Contains(idAt[i])) { need = true; _recapIds.Add(idAt[i]); continue; }
+                if (info.BgN < 0) continue;                     // 老玻璃没有这个记录，不去猜
+                int c = below[i - 1];
+                // 自己那个目标形状压在玻璃下面时，截图时是藏起来的，不能算进去
+                if (info.TargetId != 0 && targetIdx.ContainsKey(info.TargetId) && targetIdx[info.TargetId] < i) c--;
+                if (c != info.BgN) { need = true; _recapIds.Add(idAt[i]); }
             }
 
             if (!need) { _recapIds.Clear(); _recapAt = DateTime.MinValue; return; }
@@ -927,10 +978,12 @@ namespace LiquidGlassAddin
 
             // 稳住了 0.9 秒还没再变 → 重截重渲染
             _recapAt = DateTime.MinValue;
+            _recapForce.Clear();
             var glasses = new List<dynamic>();
-            foreach (int z in _recapIds)
+            foreach (int gid in _recapIds)
             {
-                try { glasses.Add(shapes[z]); } catch { }
+                dynamic g = FindShapeById(slide, gid);
+                if (g != null && IsGlass(g)) glasses.Add(g);
             }
             _recapIds.Clear();
             if (glasses.Count == 0) return;
@@ -1179,6 +1232,27 @@ namespace LiquidGlassAddin
             string k = DirtyKey(slide, sh);
             _dirty[k] = DateTime.UtcNow;
             _dirtyShape[k] = (int)sh.Id;
+
+            // 这块玻璃被折进了上面那几块玻璃的背景里：它一变，上面的图就过期了。
+            try
+            {
+                int gz = ZOf(sh);
+                var mine = ReadInfo(sh);
+                if (mine == null) return;
+                double mL = mine.Left, mT = mine.Top, mR = mine.Left + mine.Width, mB = mine.Top + mine.Height;
+                foreach (dynamic g in GlassShapes(slide, false))
+                {
+                    int id = 0; try { id = (int)g.Id; } catch { }
+                    if (id == 0 || id == (int)sh.Id) continue;
+                    if (ZOf(g) <= gz) continue;                     // 只看压在它上面的
+                    var gi = ReadInfo(g);
+                    if (gi == null) continue;
+                    if (gi.Left >= mR || gi.Left + gi.Width <= mL ||
+                        gi.Top >= mB || gi.Top + gi.Height <= mT) continue;   // 不相交
+                    if (!_recapForce.Contains(id)) _recapForce.Add(id);
+                }
+            }
+            catch { }
         }
 
         /* ---------------- 主流程：应用 ---------------- */
@@ -1321,6 +1395,75 @@ namespace LiquidGlassAddin
 
         public void OnApply(object control) { SafeRun("应用玻璃", ApplyToSelection); }
         public void OnUpdate(object control) { SafeRun("更新玻璃", UpdateGlass); }
+        public void OnZUp(object control) { SafeRun("上移一层", delegate { MovePairLayer(+1); }); }
+        public void OnZDown(object control) { SafeRun("下移一层", delegate { MovePairLayer(-1); }); }
+
+        /// <summary>
+        /// 玻璃和它的形状作为一对，上移/下移一层。
+        /// 为什么不靠监听形状的层级变化自动跟随：重建时整页层级会重排，
+        /// 分不清"用户挪的"还是"自己挪的"，很容易变成来回弹。
+        /// 这里是一次确定的操作：先挪形状再挪玻璃（或反过来），
+        /// 相对顺序永远保持"玻璃紧贴形状下面一层"。
+        /// </summary>
+        private static void MovePairLayer(int dir)
+        {
+            dynamic slide = CurrentSlide();
+            if (slide == null) return;
+            var glasses = TargetGlasses();
+            if (glasses.Count == 0) { Msg("先点一下玻璃（或它下面的形状）。"); return; }
+
+            double sw = 960, sh = 540;
+            try
+            {
+                dynamic pres = _app.ActivePresentation;
+                sw = (double)pres.PageSetup.SlideWidth;
+                sh = (double)pres.PageSetup.SlideHeight;
+            }
+            catch { }
+
+            int moved = 0;
+            foreach (var g in glasses)
+            {
+                var info = ReadInfo(g);
+                if (info == null || info.TargetId == 0) continue;
+                dynamic t = FindShapeById(slide, info.TargetId);
+                if (t == null) continue;
+                try
+                {
+                    if (dir > 0)
+                    {
+                        // 先抬形状，再抬玻璃：中间不会出现"玻璃盖住文字"的一帧
+                        t.ZOrder(2);
+                        g.ZOrder(2);
+                    }
+                    else
+                    {
+                        // 别把玻璃沉到满版背景图后面：那样它就彻底看不见了
+                        int bgIdx = 0;
+                        try
+                        {
+                            dynamic shapes = slide.Shapes;
+                            for (int i = 1; i <= (int)shapes.Count; i++)
+                            {
+                                dynamic s2 = shapes[i];
+                                if (IsGlass(s2)) continue;
+                                if ((double)s2.Width >= sw * 0.92 && (double)s2.Height >= sh * 0.92) { bgIdx = i; break; }
+                            }
+                        }
+                        catch { }
+                        if (bgIdx > 0 && ZOf(g) <= bgIdx + 1) { Log("zorder pair: 已经贴着背景，不再下移"); continue; }
+                        g.ZOrder(3);
+                        t.ZOrder(3);
+                    }
+                    int gid = 0; try { gid = (int)g.Id; } catch { }
+                    if (gid != 0 && !_recapForce.Contains(gid)) _recapForce.Add(gid);
+                    moved++;
+                }
+                catch (Exception ex) { Log("zorder pair " + ex.Message); }
+            }
+            if (moved == 0) Msg("选中的玻璃没有对应的形状，挪不了层级。");
+        }
+
         public void OnRemove(object control) { SafeRun("移除玻璃", RemoveGlass); }
 
         /* ---------------- 功能区里的数值参数（editBox） ---------------- */
@@ -2540,12 +2683,6 @@ namespace LiquidGlassAddin
             foreach (var pl in placed)
             {
                 SetZ(pl.Pic, pl.Cut);
-                // 玻璃万一被用户挪到了自己形状的上面，把形状抬到玻璃上一格，免得文字被玻璃盖没
-                try
-                {
-                    if (pl.Target != null && ZOf(pl.Target) < ZOf(pl.Pic)) SetZ(pl.Target, ZOf(pl.Pic) + 1);
-                }
-                catch { }
             }
 
             // 层级摆好之后，按最终 z 序重算"玻璃下面压着几个形状"。
@@ -2555,18 +2692,15 @@ namespace LiquidGlassAddin
             {
                 try
                 {
-                    var allTargets = new HashSet<int>();
-                    foreach (var c in cards) if (c.Shape != null) allTargets.Add((int)c.Shape.Id);
-                    foreach (dynamic gg in GlassShapes(slide, false))
-                    {
-                        var gi = ReadInfo(gg);
-                        if (gi != null && gi.TargetId != 0) allTargets.Add(gi.TargetId);
-                    }
                     foreach (var pic in builtPics)
                     {
                         var inf = ReadInfo(pic);
                         if (inf == null) continue;
-                        inf.BgN = CountBelow(slide, ZOf(pic), allTargets);
+                        inf.BgN = CountBelow(slide, ZOf(pic), inf.TargetId);
+                        inf.ZGlass = ZOf(pic);
+                        dynamic tgt = inf.TargetId != 0 ? FindShapeById(slide, inf.TargetId) : null;
+                        inf.ZTarget = tgt != null ? ZOf(tgt) : 0;
+                        inf.ZOff = inf.ZTarget > 0 ? inf.ZGlass - inf.ZTarget : -1;
                         WriteInfo(pic, inf);
                     }
                 }
@@ -2576,8 +2710,14 @@ namespace LiquidGlassAddin
             Log("  [t] insert " + __sw.ElapsedMilliseconds + "ms");
         }
 
-        /// <summary>玻璃下面压着几个"会被折进去"的形状。口径必须与 CheckBackdropStack 完全一致。</summary>
-        private static int CountBelow(dynamic slide, int glassZ, HashSet<int> allTargets)
+        /// <summary>
+        /// 玻璃下面压着几个"会被折进去"的形状。
+        /// 口径：层级比它低的非玻璃形状，减去"压在它下面、截图时被藏起来的那个目标形状"。
+        /// 目标形状一般在玻璃上面（文字浮在玻璃上），所以通常一个都不用减；
+        /// 但用户把玻璃挪到自己形状上面时，那个形状会被藏起来，就不能算进去。
+        /// 必须和 CheckBackdropStack 用同一个规则，否则两张玻璃会互相把对方的形状算进来 → 每秒重截一次。
+        /// </summary>
+        private static int CountBelow(dynamic slide, int glassZ, int ownTargetId)
         {
             int c = 0;
             try
@@ -2589,7 +2729,7 @@ namespace LiquidGlassAddin
                     dynamic s = shapes[i];
                     if (IsGlass(s)) continue;
                     int id = 0; try { id = (int)s.Id; } catch { }
-                    if (allTargets.Contains(id)) continue;
+                    if (ownTargetId != 0 && id == ownTargetId) continue;
                     c++;
                 }
             }
@@ -2597,96 +2737,7 @@ namespace LiquidGlassAddin
             return c;
         }
 
-        private class Placed
-        {
-            public dynamic Pic, Target;
-            public int Cut;
-        }
-
-        private static void ApplyTargetLook(dynamic shape)
-        {
-            bool hasText = false;
-            try { hasText = (int)shape.HasTextFrame != 0 && (int)shape.TextFrame.HasText != 0; } catch { }
-            if (hasText)
-            {
-                try { shape.Fill.Visible = 0; } catch { }
-                try { shape.Line.Visible = 0; } catch { }
-                return;
-            }
-            // 没文字：不要整块隐藏 —— 藏起来的形状点不进去，用户就没法"先应用玻璃、再写字"。
-            // 改成实心但 100% 透明的填充：视觉上看不见，却点得到、双击能进文字编辑。
-            try
-            {
-                shape.Fill.Visible = -1;
-                shape.Fill.Solid();
-                shape.Fill.ForeColor.RGB = 0xFFFFFF;
-                shape.Fill.Transparency = 1;
-                shape.Line.Visible = 0;
-            }
-            catch
-            {
-                try { shape.Visible = 0; } catch { }   // 图片之类没有 Fill 的，只能藏
-            }
-        }
-
-        private static object FillState(dynamic shape)
-        {
-            var st = new Dictionary<string, object> { { "fillV", 1 }, { "fillRgb", 0 }, { "fillTr", 0.0 }, { "lineV", 1 }, { "lineRgb", 0 }, { "vis", -1 } };
-            if (shape == null) return st;
-            try { st["fillV"] = (int)shape.Fill.Visible; } catch { }
-            try { st["fillRgb"] = (int)shape.Fill.ForeColor.RGB; } catch { }
-            try { st["fillTr"] = (double)shape.Fill.Transparency; } catch { }
-            try { st["lineV"] = (int)shape.Line.Visible; } catch { }
-            try { st["lineRgb"] = (int)shape.Line.ForeColor.RGB; } catch { }
-            try { st["vis"] = (int)shape.Visible; } catch { }
-            return st;
-        }
-
-        private static void RestoreTargetLook(dynamic shape, Dictionary<string, object> st)
-        {
-            if (shape == null || st == null) return;
-            try { shape.Visible = (int)GlassParams.ToD(st.ContainsKey("vis") ? st["vis"] : null, -1); } catch { }
-            try
-            {
-                shape.Fill.Visible = (int)GlassParams.ToD(st["fillV"], 1);
-                if ((int)GlassParams.ToD(st["fillV"], 1) != 0)
-                {
-                    shape.Fill.ForeColor.RGB = (int)GlassParams.ToD(st["fillRgb"], 0);
-                    shape.Fill.Transparency = GlassParams.ToD(st["fillTr"], 0);
-                }
-            }
-            catch { }
-            try
-            {
-                shape.Line.Visible = (int)GlassParams.ToD(st["lineV"], 1);
-                if ((int)GlassParams.ToD(st["lineV"], 1) != 0)
-                    shape.Line.ForeColor.RGB = (int)GlassParams.ToD(st["lineRgb"], 0);
-            }
-            catch { }
-        }
-
-        private static bool CropCard(string src, Card c, double pxPerPt, int W, int H, string dst, out Rectangle rect)
-        {
-            rect = Rectangle.Empty;
-            using (var bmp = new Bitmap(src))
-            {
-                double m = c.MarginPx;
-                int x0 = (int)Math.Round(c.Left * pxPerPt - m);
-                int y0 = (int)Math.Round(c.Top * pxPerPt - m);
-                int x1 = (int)Math.Round((c.Left + c.Width) * pxPerPt + m);
-                int y1 = (int)Math.Round((c.Top + c.Height) * pxPerPt + m);
-                x0 = Math.Max(0, x0); y0 = Math.Max(0, y0);
-                x1 = Math.Min(W, x1); y1 = Math.Min(H, y1);
-                if (x1 - x0 < 4 || y1 - y0 < 4) return false;
-                rect = new Rectangle(x0, y0, x1 - x0, y1 - y0);
-                using (var crop = bmp.Clone(rect, PixelFormat.Format32bppArgb))
-                {
-                    crop.Save(dst, ImageFormat.Png);
-                }
-            }
-            return true;
-        }
-
+        /// <summary>把图片塞到"满版背景图"上面一层（没有目标形状时用）。</summary>
         private static void SendBehindText(dynamic slide, dynamic pic, double sw, double sh)
         {
             try { pic.ZOrder(1); } catch { }
@@ -2730,6 +2781,96 @@ namespace LiquidGlassAddin
             catch { }
         }
 
+        private class Placed
+        {
+            public dynamic Pic, Target;
+            public int Cut;
+        }
+
+        private static object FillState(dynamic shape)
+        {
+            var st = new Dictionary<string, object> { { "fillV", 1 }, { "fillRgb", 0 }, { "fillTr", 0.0 }, { "lineV", 1 }, { "lineRgb", 0 }, { "vis", -1 } };
+            if (shape == null) return st;
+            try { st["fillV"] = (int)shape.Fill.Visible; } catch { }
+            try { st["fillRgb"] = (int)shape.Fill.ForeColor.RGB; } catch { }
+            try { st["fillTr"] = (double)shape.Fill.Transparency; } catch { }
+            try { st["lineV"] = (int)shape.Line.Visible; } catch { }
+            try { st["lineRgb"] = (int)shape.Line.ForeColor.RGB; } catch { }
+            try { st["vis"] = (int)shape.Visible; } catch { }
+            return st;
+        }
+
+        private static void RestoreTargetLook(dynamic shape, Dictionary<string, object> st)
+        {
+            if (shape == null || st == null) return;
+            try { shape.Visible = (int)GlassParams.ToD(st.ContainsKey("vis") ? st["vis"] : null, -1); } catch { }
+            try
+            {
+                shape.Fill.Visible = (int)GlassParams.ToD(st["fillV"], 1);
+                if ((int)GlassParams.ToD(st["fillV"], 1) != 0)
+                {
+                    shape.Fill.ForeColor.RGB = (int)GlassParams.ToD(st["fillRgb"], 0);
+                    shape.Fill.Transparency = GlassParams.ToD(st["fillTr"], 0);
+                }
+            }
+            catch { }
+            try
+            {
+                shape.Line.Visible = (int)GlassParams.ToD(st["lineV"], 1);
+                if ((int)GlassParams.ToD(st["lineV"], 1) != 0)
+                    shape.Line.ForeColor.RGB = (int)GlassParams.ToD(st["lineRgb"], 0);
+            }
+            catch { }
+        }
+
+        private static void ApplyTargetLook(dynamic shape)
+        {
+            bool hasText = false;
+            try { hasText = (int)shape.HasTextFrame != 0 && (int)shape.TextFrame.HasText != 0; } catch { }
+            if (hasText)
+            {
+                try { shape.Fill.Visible = 0; } catch { }
+                try { shape.Line.Visible = 0; } catch { }
+                return;
+            }
+            // 没文字：不要整块隐藏 —— 藏起来的形状点不进去，用户就没法"先应用玻璃、再写字"。
+            // 改成实心但 100% 透明的填充：视觉上看不见，却点得到、双击能进文字编辑。
+            try
+            {
+                shape.Fill.Visible = -1;
+                shape.Fill.Solid();
+                shape.Fill.ForeColor.RGB = 0xFFFFFF;
+                shape.Fill.Transparency = 1;
+                shape.Line.Visible = 0;
+            }
+            catch
+            {
+                try { shape.Visible = 0; } catch { }   // 图片之类没有 Fill 的，只能藏
+            }
+        }
+
+        private static bool CropCard(string src, Card c, double pxPerPt, int W, int H, string dst, out Rectangle rect)
+        {
+            rect = Rectangle.Empty;
+            using (var bmp = new Bitmap(src))
+            {
+                double m = c.MarginPx;
+                int x0 = (int)Math.Round(c.Left * pxPerPt - m);
+                int y0 = (int)Math.Round(c.Top * pxPerPt - m);
+                int x1 = (int)Math.Round((c.Left + c.Width) * pxPerPt + m);
+                int y1 = (int)Math.Round((c.Top + c.Height) * pxPerPt + m);
+                x0 = Math.Max(0, x0); y0 = Math.Max(0, y0);
+                x1 = Math.Min(W, x1); y1 = Math.Min(H, y1);
+                if (x1 - x0 < 4 || y1 - y0 < 4) return false;
+                rect = new Rectangle(x0, y0, x1 - x0, y1 - y0);
+                using (var crop = bmp.Clone(rect, PixelFormat.Format32bppArgb))
+                {
+                    crop.Save(dst, ImageFormat.Png);
+                }
+            }
+            return true;
+        }
+
         /* ---------------- 更新 ---------------- */
         private void UpdateGlass()
         {
@@ -2752,9 +2893,8 @@ namespace LiquidGlassAddin
             double sh = (double)pres.PageSetup.SlideHeight;
 
             var cards = new List<Card>();
-            var olds = new List<dynamic>();
+            var olds = new List<dynamic>();              // 和 cards 一一对应
             var carry = new Dictionary<int, object>();   // 保住第一次应用时的原始填充，别被"已清空"的状态覆盖
-            var oldZs = new List<int>();                 // 每块旧玻璃原来的层级（用户摆好的，要保住）
 
             foreach (var g in glasses)
             {
@@ -2762,8 +2902,6 @@ namespace LiquidGlassAddin
                 if (info == null) continue;
                 GlassParams p = overrideParams != null ? overrideParams.Clone() : info.Params.Clone();
                 p.Material = overrideParams != null ? overrideParams.Material : info.Params.Material;
-
-                oldZs.Add(ZOf(g));
 
                 dynamic target = FindShapeById(slide, info.TargetId);
                 if (target == null)
@@ -2804,24 +2942,62 @@ namespace LiquidGlassAddin
             if (cards.Count == 0) return;
 
             // 换算层级：旧玻璃马上要删掉，坐标要减掉"排在它下面的旧玻璃"数量
-            for (int i = 0; i < cards.Count && i < oldZs.Count; i++)
+            var oldZ = new List<int>();
+            foreach (var g in olds) oldZ.Add(ZOf(g));
+            for (int i = 0; i < cards.Count; i++)
             {
-                int z = oldZs[i];
+                int z = oldZ[i];
                 if (z <= 0) continue;
                 int below = 0;
-                for (int j = 0; j < oldZs.Count; j++) if (oldZs[j] > 0 && oldZs[j] < z) below++;
+                for (int j = 0; j < oldZ.Count; j++) if (oldZ[j] > 0 && oldZ[j] < z) below++;
                 cards[i].ZCut = Math.Max(1, z - below);
             }
 
-            // 旧玻璃先删掉，避免被截进背景
-            foreach (var g in olds) { try { g.Delete(); } catch { } }
-
             Cursor prev = Cursor.Current;
             Cursor.Current = Cursors.WaitCursor;
-            try { BuildGlass(slide, cards, sw, sh, true, carry); }
+            var built = new List<int>();
+            try
+            {
+                if (Overlaps(cards))
+                {
+                    // 玻璃之间有叠放：必须从下往上一块一块做。
+                    // 一次截一张背景的话，所有玻璃都会被藏起来 —— 上面那块只能看穿到背景，
+                    // 折不到下面那块玻璃（这就是"上面的玻璃不会把下面的玻璃折进去"）。
+                    var order = new List<int>();
+                    for (int i = 0; i < cards.Count; i++) order.Add(i);
+                    order.Sort(delegate (int a, int b) { return cards[a].ZCut.CompareTo(cards[b].ZCut); });
+                    foreach (int i in order)
+                    {
+                        try { olds[i].Delete(); } catch { }
+                        BuildGlass(slide, new List<Card> { cards[i] }, sw, sh, true, carry);
+                        built.AddRange(_builtIds);
+                    }
+                }
+                else
+                {
+                    foreach (var g in olds) { try { g.Delete(); } catch { } }
+                    BuildGlass(slide, cards, sw, sh, true, carry);
+                    built.AddRange(_builtIds);
+                }
+            }
             finally { Cursor.Current = prev; }
 
+            _builtIds.Clear();
+            _builtIds.AddRange(built);
             SelectBuilt(slide);
+        }
+
+        /// <summary>这批卡片里有没有互相压着的（有就得从下往上一块一块渲染）。</summary>
+        private static bool Overlaps(List<Card> cards)
+        {
+            for (int i = 0; i < cards.Count; i++)
+                for (int j = i + 1; j < cards.Count; j++)
+                {
+                    var a = cards[i]; var b = cards[j];
+                    if (a.Left < b.Left + b.Width && b.Left < a.Left + a.Width &&
+                        a.Top < b.Top + b.Height && b.Top < a.Top + a.Height) return true;
+                }
+            return false;
         }
 
         /// <summary>重建之后把新玻璃重新选中——否则下一次点预设时"什么都没选中"，看起来像没反应。</summary>
@@ -2879,6 +3055,9 @@ namespace LiquidGlassAddin
             public double RadiusPt = -1;            // 形状真实圆角半径（点）；<0 用材质默认
             public int BgN = -1;                    // 截背景时"玻璃下面压着几个形状"（用来发现后来新插/删掉的图层）
             public int ShapeCode;                   // 0/1/2
+            public int ZOff = -1;                   // 玻璃相对目标形状的层级差（-1 = 紧贴形状下面一层）
+            public int ZGlass;                      // 上次记录时玻璃自己的层级
+            public int ZTarget;                     // 上次记录时目标形状的层级
             public Dictionary<string, object> Fill;
         }
 
@@ -2905,6 +3084,9 @@ namespace LiquidGlassAddin
                 if (d.ContainsKey("rr")) info.RadiusPt = GlassParams.ToD(d["rr"], -1);
                 if (d.ContainsKey("sh")) info.ShapeCode = (int)GlassParams.ToD(d["sh"], 0);
                 if (d.ContainsKey("bn")) info.BgN = (int)GlassParams.ToD(d["bn"], -1);
+                if (d.ContainsKey("zo")) info.ZOff = (int)GlassParams.ToD(d["zo"], -1);
+                if (d.ContainsKey("zg")) info.ZGlass = (int)GlassParams.ToD(d["zg"], 0);
+                if (d.ContainsKey("zt")) info.ZTarget = (int)GlassParams.ToD(d["zt"], 0);
                 var pad = d.ContainsKey("pad") ? d["pad"] as object[] : null;
                 if (pad != null && pad.Length >= 4)
                 {
@@ -2934,6 +3116,9 @@ namespace LiquidGlassAddin
                 {"rr", info.RadiusPt},
                 {"sh", info.ShapeCode},
                 {"bn", info.BgN},
+                {"zo", info.ZOff},
+                {"zg", info.ZGlass},
+                {"zt", info.ZTarget},
                 {"fill", info.Fill}
             };
             shape.Tags.Add("LG_Kind", "glass");
@@ -3171,26 +3356,37 @@ namespace LiquidGlassAddin
         {
             var snapshot = new Dictionary<int, int>();
             _captureBelowN = 0;
+            int keptGlass = 0, hiddenGlass = 0;
             dynamic shapes = slide.Shapes;
             int count = (int)shapes.Count;
             for (int i = 1; i <= count; i++)
             {
                 dynamic s = shapes[i];
-                bool hide = IsGlass(s) || targetIds.Contains((int)s.Id);
-                if (!hide && minZ != int.MaxValue)
+                int sid = 0, sz = 0;
+                try { sid = (int)s.Id; } catch { }
+                try { sz = (int)s.ZOrderPosition; } catch { }
+                bool glass = IsGlass(s);
+                bool hide;
+                if (glass)
                 {
-                    try { if ((int)s.ZOrderPosition > minZ) hide = true; } catch { }
+                    // 只藏"这一层及以上"的玻璃：压在下面的玻璃要留在画面里，
+                    // 上面那块才能把它折进去（否则叠放时上面那块就是"透视眼"，直接看穿）。
+                    hide = (minZ == int.MaxValue) || sz >= minZ;
                 }
-                if (!hide && minZ == int.MaxValue)
+                else
                 {
-                    // 没有目标：把非满版形状全藏掉，只要干净的背景
-                    try
+                    hide = targetIds.Contains(sid);
+                    if (!hide && minZ != int.MaxValue) hide = sz > minZ;
+                    if (!hide && minZ == int.MaxValue)
                     {
-                        if ((double)s.Width < sw * 0.92 || (double)s.Height < sh * 0.92) hide = true;
+                        // 没有目标：把非满版形状全藏掉，只要干净的背景
+                        try { if ((double)s.Width < sw * 0.92 || (double)s.Height < sh * 0.92) hide = true; }
+                        catch { }
                     }
-                    catch { }
                 }
-                if (!hide) { _captureBelowN++; continue; }   // 留下的这些就是玻璃下面的图层
+                // 计数口径要和 CheckBackdropStack 一致：玻璃不算"被折进去的图层"
+                if (glass) { if (hide) hiddenGlass++; else keptGlass++; }
+                if (!hide) { if (!glass) _captureBelowN++; continue; }
                 try
                 {
                     snapshot[(int)s.Id] = (int)s.Visible;
@@ -3198,6 +3394,7 @@ namespace LiquidGlassAddin
                 }
                 catch { }
             }
+            Log("  capture: 留下玻璃 " + keptGlass + " 块 / 藏起 " + hiddenGlass + " 块, belowN=" + _captureBelowN);
             return snapshot;
         }
 
@@ -3303,6 +3500,9 @@ namespace LiquidGlassAddin
             if (_fast != null && !_fast.Enabled) { _fastQuiet = DateTime.UtcNow; _fastStart = DateTime.UtcNow; _fast.Start(); }
             return "快档已开，配对数=" + _fastPairs.Count;
         }
+
+        /// <summary>测试用：等价于点功能区的「上移一层 / 下移一层」。</summary>
+        public void ZWithApp(object app, int dir) { _app = app; MovePairLayer(dir); }
 
         /// <summary>测试用：改一次参数，走的是和点功能区数值框完全相同的链路。</summary>
         public string SetParamWithApp(object app, string key, double shown)
@@ -3807,6 +4007,11 @@ window.__lgRender=function(job){
             var args = "--headless=new --remote-debugging-port=" + _port +
                        " --user-data-dir=\"" + profile + "\" --no-first-run --no-default-browser-check" +
                        " --disable-extensions --disable-sync --hide-scrollbars" +
+                       // 缓存全部关掉/压到最小：一个默认 profile 有 270MB，其中九成是磁盘缓存和着色器缓存。
+                       // 万一进程被强杀没删掉，一个 20MB 的残留也不至于把 C 盘塞爆。
+                       " --disk-cache-size=8388608 --media-cache-size=1048576" +
+                       " --disable-application-cache --disable-gpu-shader-disk-cache" +
+                       " --disable-features=Translate,OptimizationHints,MediaRouter" +
                        " --force-device-scale-factor=1 --default-background-color=00000000 about:blank";
 
             _proc = Process.Start(new ProcessStartInfo
@@ -3874,30 +4079,76 @@ window.__lgRender=function(job){
 
         private static void CleanupProfiles(string root, string keep)
         {
-            int removed = 0;
             try
             {
+                var left = new List<string>();
                 foreach (var d in Directory.GetDirectories(root, "browser_*"))
                 {
-                    if (removed >= 4) break;                 // 每次只清几个，别一口气吃满磁盘 IO
                     if (string.Equals(d, keep, StringComparison.OrdinalIgnoreCase)) continue;
                     try
                     {
                         // 2 分钟内刚写过的，可能是另一个正在启动的 PowerPoint 实例，别碰
-                        if ((DateTime.UtcNow - Directory.GetLastWriteTimeUtc(d)).TotalMinutes < 2) continue;
-                        // 目录名带 PowerPoint 的 PID：进程已经不在了 → 肯定是残留，直接删
+                        if ((DateTime.UtcNow - Directory.GetLastWriteTimeUtc(d)).TotalMinutes < 2) { left.Add(d); continue; }
+
+                        bool stale = true;
                         int pid;
                         if (int.TryParse(Path.GetFileName(d).Substring("browser_".Length), out pid))
                         {
-                            bool alive = false;
-                            try { Process.GetProcessById(pid); alive = true; } catch { }
-                            if (!alive) { Directory.Delete(d, true); removed++; continue; }
+                            try
+                            {
+                                // 目录名带的是 PowerPoint 的 PID：那个进程还活着就不是残留（PID 可能被复用，所以要认进程名）
+                                var pr = Process.GetProcessById(pid);
+                                stale = !string.Equals(pr.ProcessName, "POWERPNT", StringComparison.OrdinalIgnoreCase);
+                            }
+                            catch { stale = true; }
                         }
-                        // 名字对不上的老目录（早期版本留下的）按时间清
-                        if ((DateTime.UtcNow - Directory.GetLastWriteTimeUtc(d)).TotalHours < 24) continue;
-                        Directory.Delete(d, true);
-                        removed++;
+                        if (stale) { Directory.Delete(d, true); Connect.Log("clean profile " + Path.GetFileName(d)); }
+                        else left.Add(d);
                     }
+                    catch { left.Add(d); }
+                }
+
+                // 兜底：剩下的加起来还超过 1.2GB，就只留最新的两份（一个 profile 几十 MB，正常不会有这么多）
+                long total = 0;
+                var info = new List<KeyValuePair<DateTime, string>>();
+                foreach (var d in left)
+                {
+                    try
+                    {
+                        foreach (var f in Directory.GetFiles(d, "*", SearchOption.AllDirectories))
+                        { try { total += new FileInfo(f).Length; } catch { } }
+                        info.Add(new KeyValuePair<DateTime, string>(Directory.GetLastWriteTimeUtc(d), d));
+                    }
+                    catch { }
+                }
+                if (total > 1200L * 1024 * 1024 && info.Count > 2)
+                {
+                    info.Sort(delegate (KeyValuePair<DateTime, string> a, KeyValuePair<DateTime, string> b) { return b.Key.CompareTo(a.Key); });
+                    for (int i = 2; i < info.Count; i++)
+                    {
+                        try { Directory.Delete(info[i].Value, true); Connect.Log("clean profile (over quota) " + Path.GetFileName(info[i].Value)); }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
+
+            SweepWorkDir();
+        }
+
+        /// <summary>
+        /// 渲染临时目录：每渲染一次会留几张 jpg/png（一张 1~3MB），攒起来很可观。
+        /// 超过 30 分钟的一律删掉 —— 这些都是用完即弃的中间文件。
+        /// </summary>
+        private static void SweepWorkDir()
+        {
+            try
+            {
+                var di = new DirectoryInfo(Connect.WorkDir);
+                var now = DateTime.UtcNow;
+                foreach (var f in di.GetFiles())
+                {
+                    try { if ((now - f.LastWriteTimeUtc).TotalMinutes > 30) f.Delete(); }
                     catch { }
                 }
             }
@@ -3929,18 +4180,38 @@ window.__lgRender=function(job){
         {
             string dir = _profile;
             _profile = null;
-            if (string.IsNullOrEmpty(dir)) return;
-            for (int i = 0; i < 6; i++)
+            // 先等浏览器进程真的退出：它没退干净时目录里的文件是锁着的，删不掉就留成垃圾
+            try
             {
-                try { if (!Directory.Exists(dir)) return; Directory.Delete(dir, true); return; }
-                catch { Thread.Sleep(120); }
+                if (_proc != null && !_proc.HasExited)
+                {
+                    _proc.Kill();
+                    _proc.WaitForExit(3000);
+                }
             }
+            catch { }
+            if (!string.IsNullOrEmpty(dir))
+            {
+                for (int i = 0; i < 20; i++)
+                {
+                    try { if (!Directory.Exists(dir)) break; Directory.Delete(dir, true); break; }
+                    catch { Thread.Sleep(100); }
+                }
+            }
+            // 顺便把这次会话里其它已经退出的实例留下的也清掉（一次测试会开好几个 PowerPoint）
+            try
+            {
+                string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LiquidGlass");
+                if (Directory.Exists(root)) CleanupProfiles(root, null);
+            }
+            catch { }
         }
 
         /// <summary>PowerPoint 退出时调用：不留无头浏览器和它的缓存目录。</summary>
         public static void Shutdown()
         {
             try { Reset(); } catch { }
+            try { SweepWorkDir(); } catch { }
         }
 
         private static int FreePort()

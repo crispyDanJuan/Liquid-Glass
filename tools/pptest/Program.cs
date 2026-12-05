@@ -1082,7 +1082,57 @@ namespace pptest
                 Say("   z=" + i + " " + sh.Name + " id=" + sh.Id + " vis=" + sh.Visible);
             }
             DumpGlasses(slide, "  玻璃");
+
+            // 层级：形状上移/下移一层，玻璃要跟着走（否则"玻璃的层级挪不动"）
+            Say("== 层级跟随 ==");
+            int gid = (int)FindGlass(slide).Id;
+            Say("  起始: Under z=" + ZPosByName(slide, "Under") + " glass z=" + ZPos(slide, gid));
+            SelectById(slide, gid);                // 先选中下面那对玻璃
+            PumpIdle(400);
+            c.ZWithApp(app, +1);                   // 点「上移一层」
+            PumpIdle(2500);
+            DumpAll(slide, "  上移后");
+            Say("  Under 上移后: Under z=" + ZPosByName(slide, "Under") + " glass z=" + ZPos(slide, gid) +
+                "（期望 glass = Under - 1）");
+            SelectById(slide, gid);
+            PumpIdle(400);
+            c.ZWithApp(app, -1);                   // 点「下移一层」
+            PumpIdle(2500);
+            DumpAll(slide, "  下移后");
+            Say("  Under 下移后: Under z=" + ZPosByName(slide, "Under") + " glass z=" + ZPos(slide, gid));
+            Say("  形状总数=" + slide.Shapes.Count);
+
             Shot(slide, "s1-stack");
+            return 0;
+        }
+
+        private static void DumpAll(dynamic slide, string tag)
+        {
+            Say(tag + " 形状数=" + slide.Shapes.Count);
+            for (int i = 1; i <= (int)slide.Shapes.Count; i++)
+            {
+                dynamic sh = slide.Shapes[i];
+                Say("   z=" + i + " " + sh.Name + " id=" + sh.Id + " L=" + Math.Round((double)sh.Left) + " T=" + Math.Round((double)sh.Top));
+            }
+        }
+
+        private static int ZPosByName(dynamic slide, string name)
+        {
+            for (int i = 1; i <= (int)slide.Shapes.Count; i++)
+                if (Convert.ToString(slide.Shapes[i].Name) == name) return i;
+            return 0;
+        }
+
+        private static void ZByName(dynamic slide, string name, int cmd)
+        {
+            for (int i = 1; i <= (int)slide.Shapes.Count; i++)
+                if (Convert.ToString(slide.Shapes[i].Name) == name) { slide.Shapes[i].ZOrder(cmd); return; }
+        }
+
+        private static int ZPos(dynamic slide, int id)
+        {
+            for (int i = 1; i <= (int)slide.Shapes.Count; i++)
+                if ((int)slide.Shapes[i].Id == id) return i;
             return 0;
         }
 
