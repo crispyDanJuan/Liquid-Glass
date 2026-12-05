@@ -1,0 +1,110 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>LG_DEMO_CIRCLE</title>
+<style>
+  /* 系统里"苹方_中等"这个族名其实指向 PingFangSC-Regular，直接取 Medium 的字形文件 */
+  @font-face { font-family: 'PingFangMed'; src: url('/__font/PingFangSC-Medium.ttf'); }
+  html,body{margin:0;background:#000;overflow:hidden}canvas{display:block}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<script src="../../studio/engine.js"></script>
+<script>
+(function () {
+  const W = 1920, H = 1080;
+  const Q = new URLSearchParams(location.search);
+  const THEME = Q.get('theme') || 'light';
+  const FS = 280;                       // 字号：大到镜头始终压在字上
+
+  const bg = document.createElement('canvas');
+  bg.width = W; bg.height = H;
+  const bx = bg.getContext('2d');
+
+  function blob(ctx, cx, cy, r, rgb, a) {
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+    g.addColorStop(0, 'rgba(' + rgb + ',' + a + ')');
+    g.addColorStop(0.55, 'rgba(' + rgb + ',' + (a * 0.45) + ')');
+    g.addColorStop(1, 'rgba(' + rgb + ',0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+  }
+
+  function paintBg() {
+    bx.setTransform(1, 0, 0, 1, 0, 0);
+    bx.clearRect(0, 0, W, H);
+
+    if (THEME === 'light') {
+      /* Apple 产品页：近白底 + 蓝紫橙的柔和光晕 */
+      const g = bx.createLinearGradient(0, 0, W, H);
+      g.addColorStop(0, '#FFFFFF');
+      g.addColorStop(1, '#F2F2F7');
+      bx.fillStyle = g; bx.fillRect(0, 0, W, H);
+      blob(bx, W * 0.80, H * 0.22, 760, '0,122,255', 0.20);
+      blob(bx, W * 0.18, H * 0.80, 820, '191,90,242', 0.18);
+      blob(bx, W * 0.92, H * 0.86, 620, '255,159,10', 0.12);
+      blob(bx, W * 0.45, H * 0.05, 700, '100,210,255', 0.14);
+      bx.fillStyle = '#1D1D1F';
+    } else {
+      const g = bx.createLinearGradient(0, 0, W * 0.9, H);
+      g.addColorStop(0.00, '#0A84FF');
+      g.addColorStop(0.42, '#5E5CE6');
+      g.addColorStop(0.74, '#BF5AF2');
+      g.addColorStop(1.00, '#FF375F');
+      bx.fillStyle = g; bx.fillRect(0, 0, W, H);
+      blob(bx, W * 0.16, H * 0.18, 900, '100,210,255', 0.55);
+      blob(bx, W * 0.86, H * 0.82, 820, '255,159,10', 0.45);
+      blob(bx, W * 0.62, H * 0.12, 700, '255,255,255', 0.28);
+      bx.fillStyle = 'rgba(255,255,255,0.96)';
+    }
+
+    bx.textAlign = 'center';
+    bx.textBaseline = 'middle';
+    if ('letterSpacing' in bx) bx.letterSpacing = '-6px';
+    bx.font = FS + 'px "PingFangMed", "苹方_中等", "PingFang SC", sans-serif';
+    bx.fillText('Liquid Glass', W / 2, H / 2 + 4);
+  }
+  paintBg();
+
+  const c = document.getElementById('gl');
+  c.width = W; c.height = H;
+  const lg = new LiquidGlass(c);
+  lg.configure(W, H);
+  lg.setBackground({ type: 'image', el: bg });
+
+  const D = 340;
+  const card = {
+    w: D, h: D, r: D / 2, shape: 1, corner: 2.0,
+    bezel: 26, thickness: 34, ior: 1.5, blur: THEME === 'light' ? 3 : 0,
+    edgeBend: 0.52, edgeAngle: 1.1, refract: 1.0, mag: 0.11,
+    dispersion: 0.22, dispDepth: 0.18, glowWidth: 3.2,
+    grainAngle: 0, grainScale: 1.31, grain: 0.04,
+    tint: THEME === 'light' ? 0.02 : 0.03, tintColor: [1, 1, 1], spec: 1.15,
+    shadow: 0.42, shadowY: 22, inner: 0.5, opacity: 1,
+    light: [-0.45, -0.89], rot: 0
+  };
+
+  const X0 = 330, X1 = 1590;
+
+  window.__frame = function (t) {
+    const e = t * t * (3 - 2 * t);
+    const k = Object.assign({}, card);
+    k.x = X0 + (X1 - X0) * e;
+    k.y = H / 2;
+    lg.setCards([k]);
+    lg.render(0);
+    return c.toDataURL('image/jpeg', 0.94);
+  };
+
+  window.__bg = function () { return bg.toDataURL('image/png'); };
+  window.__fontOk = function () { return document.fonts.check(FS + 'px "PingFangMed"'); };
+
+  window.__ready = false;
+  document.fonts.load(FS + 'px "PingFangMed"').then(function () {
+    paintBg();
+    window.__ready = true;
+  }).catch(function () { window.__ready = true; });
+})();
+</script>
+</body>
+</html>

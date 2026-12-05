@@ -32,6 +32,8 @@ desktop.ini
 # ---- 动画录制试验产物 ----
 tools/animtest/frames/
 tools/animtest/f1/
+tools/animtest/demo*/
+tools/animtest/light*/
 tools/animtest/*.mp4
 tools/enctest/*.mp4
 tools/enctest/*.png
