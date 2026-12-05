@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>LG_LOOK</title>
+<style>body{margin:0;background:#101014}.row{display:flex}</style>
+</head>
+<body>
+<script src="../../studio/engine.js"></script>
+<script>
+(function () {
+  'use strict';
+  const TW = 620, TH = 400, CW = 440, CH = 280, R = 40;
+
+  /* 有照片感：渐变 + 一堆软色块 + 硬边文字，既能看色散也能看纹理 */
+  function makeBg(w, h) {
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const x = c.getContext('2d');
+    const g = x.createLinearGradient(0, 0, w, h);
+    g.addColorStop(0, '#0a3f7a'); g.addColorStop(.45, '#1f8a70'); g.addColorStop(1, '#f4b400');
+    x.fillStyle = g; x.fillRect(0, 0, w, h);
+    const blobs = [
+      ['rgba(255,255,255,.55)', 90, 70, 70], ['rgba(255,214,0,.55)', 520, 120, 90],
+      ['rgba(230,60,60,.45)', 180, 330, 110], ['rgba(20,20,40,.45)', 470, 320, 100],
+      ['rgba(255,255,255,.35)', 320, 200, 60]
+    ];
+    for (const [col, cx, cy, rr] of blobs) {
+      const rg = x.createRadialGradient(cx, cy, 0, cx, cy, rr);
+      rg.addColorStop(0, col); rg.addColorStop(1, 'rgba(0,0,0,0)');
+      x.fillStyle = rg; x.beginPath(); x.arc(cx, cy, rr, 0, Math.PI * 2); x.fill();
+    }
+    x.fillStyle = 'rgba(255,255,255,.9)';
+    for (let i = 0; i < w; i += 30) x.fillRect(i, 0, 2, h);
+    x.font = 'bold 30px sans-serif'; x.fillStyle = '#fff';
+    x.fillText('Liquid Glass', 30, 60);
+    return c;
+  }
+
+  const base = {
+    x: TW / 2, y: TH / 2, w: CW, h: CH, r: R, corner: 2, shape: 0,
+    bezel: 10, thickness: 44, ior: 1.52, blur: 0,
+    edgeBend: .78, edgeAngle: 1.15, refract: 1.0, mag: .013,
+    dispersion: .5, dispDepth: .45, glowWidth: 3.2,
+    grain: .55, grainAngle: 0, grainScale: 1.31,
+    tint: .04, tintColor: [1, 1, 1], spec: 1.15,
+    shadow: .5, shadowY: 16, inner: .55, opacity: 1,
+    light: [-0.55, -0.83]
+  };
+
+  function tile(over) {
+    const cv = document.createElement('canvas'); cv.width = TW; cv.height = TH;
+    const ctx = cv.getContext('2d');
+    const bg = makeBg(TW, TH);
+    const lg = new LiquidGlass(document.createElement('canvas'));
+    lg.configure(TW, TH);
+    lg.setBackground({ type: 'image', el: bg });
+    lg.setCards([Object.assign({}, base, over || {})]);
+    lg.render(0);
+    ctx.drawImage(lg.capture({ alpha: true, scale: 1 }), 0, 0);
+    return cv;
+  }
+
+  const row1 = document.createElement('div'); row1.className = 'row';
+  row1.appendChild(tile({}));
+  row1.appendChild(tile({ grain: 1 }));
+  document.body.appendChild(row1);
+
+  const row2 = document.createElement('div'); row2.className = 'row';
+  row2.appendChild(tile({ grain: 1, grainScale: 5, grainAngle: 60 }));
+  row2.appendChild(tile({ dispersion: 1.5, dispDepth: 1 }));
+  document.body.appendChild(row2);
+
+  document.title = 'LG_LOOK_DONE';
+})();
+</script>
+</body>
+</html>

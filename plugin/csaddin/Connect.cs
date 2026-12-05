@@ -127,15 +127,27 @@ namespace LiquidGlassAddin
         {
             var d = new Dictionary<string, GlassParams>(StringComparer.Ordinal);
 
-            Add(d, "标准玻璃", 36, 4, 10, 44, 1.52, 0, .78, .50, .04, 1.15, .50, 16, .55, .55, new double[] { 1, 1, 1 });
-            Add(d, "磨砂玻璃", 28, 4, 14, 20, 1.35, 40, .40, .14, .26, .45, .34, 10, .72, .85, new double[] { 1, 1, 1 });
-            Add(d, "水晶高透", 40, 5, 40, 82, 1.62, 4, 1.05, .90, .02, 1.35, .56, 18, .25, .30, new double[] { 1, 1, 1 });
-            Add(d, "烟熏深色", 34, 4, 28, 46, 1.45, 22, .70, .28, .50, .75, .60, 16, .60, .60, new double[] { .10, .12, .18 });
-            Add(d, "胶囊按钮", 999, 2, 15, 26, 1.42, 20, .58, .30, .10, 1.20, .40, 8, .35, .35, new double[] { 1, 1, 1 });
-            Add(d, "白雾面板", 30, 4, 18, 30, 1.30, 34, .45, .18, .60, .60, .28, 12, .45, .75, new double[] { 1, 1, 1 });
-            Add(d, "冰晶", 42, 5.5, 34, 60, 1.58, 8, .90, 1.30, .06, 1.35, .50, 14, .35, .45, new double[] { .86, .94, 1.0 });
-            Add(d, "液态金属", 32, 4.5, 36, 62, 1.48, 6, 1.05, .25, .55, 1.50, .55, 16, .50, .25, new double[] { .60, .65, .72 });
-            Add(d, "玻璃砖", 24, 3.4, 56, 92, 1.55, 16, 1.30, .60, .05, .95, .62, 20, .65, .50, new double[] { 1, 1, 1 });
+            Add(d, "标准玻璃", 36, 4, 10, 44, 1.52, 0, .78, .50, .04, 1.15, .50, 16, .55, .12, new double[] { 1, 1, 1 });
+            Add(d, "磨砂玻璃", 28, 4, 14, 20, 1.35, 40, .40, .14, .26, .45, .34, 10, .72, .62, new double[] { 1, 1, 1 });
+            Add(d, "水晶高透", 40, 5, 40, 82, 1.62, 4, 1.05, .90, .02, 1.35, .56, 18, .25, .10, new double[] { 1, 1, 1 });
+            Add(d, "烟熏深色", 34, 4, 28, 46, 1.45, 22, .70, .28, .50, .75, .60, 16, .60, .38, new double[] { .10, .12, .18 });
+            Add(d, "胶囊按钮", 999, 2, 15, 26, 1.42, 20, .58, .30, .10, 1.20, .40, 8, .35, .18, new double[] { 1, 1, 1 });
+            Add(d, "白雾面板", 30, 4, 18, 30, 1.30, 34, .45, .18, .60, .60, .28, 12, .45, .55, new double[] { 1, 1, 1 });
+            Add(d, "冰晶", 42, 5.5, 34, 60, 1.58, 8, .90, 1.30, .06, 1.35, .50, 14, .35, .30, new double[] { .86, .94, 1.0 });
+            Add(d, "液态金属", 32, 4.5, 36, 62, 1.48, 6, 1.05, .25, .55, 1.50, .55, 16, .50, .12, new double[] { .60, .65, .72 });
+            Add(d, "玻璃砖", 24, 3.4, 56, 92, 1.55, 16, 1.30, .60, .05, .95, .62, 20, .65, .42, new double[] { 1, 1, 1 });
+
+            // 色散范围（0 = 只贴边一条细线，1 = 伸到卡片里面一大片）。
+            // 以前全部留 0，等于每个预设都只有 2px 的彩边，"范围"这个参数形同虚设。
+            d["标准玻璃"].dispDepth = .45;
+            d["磨砂玻璃"].dispDepth = .30;
+            d["水晶高透"].dispDepth = .55;
+            d["烟熏深色"].dispDepth = .35;
+            d["胶囊按钮"].dispDepth = .20;
+            d["白雾面板"].dispDepth = .25;
+            d["冰晶"].dispDepth = .70;
+            d["液态金属"].dispDepth = .60;
+            d["玻璃砖"].dispDepth = .50;
             return d;
         }
 
@@ -400,6 +412,27 @@ namespace LiquidGlassAddin
         private static readonly Dictionary<string, int> _dirtyShape = new Dictionary<string, int>();
         private static readonly List<int> _repairRebuild = new List<int>();   // 复制粘贴后需要"重新应用一遍"的玻璃
         private static int _ghostTick;
+        private static System.Windows.Forms.Timer _fast;                 // 拖动时的"跟手"定时器
+        private static DateTime _fastQuiet = DateTime.MinValue;           // 最近一次"还有偏差"的时刻
+        private static DateTime _fastStart = DateTime.MinValue;           // 快档启动时刻（兜底：最多跑 8 秒）
+        private static System.Windows.Forms.Timer _mouseWatch;            // 20ms 只看鼠标键状态，按下就开快档
+        private static bool _wasDown;
+        private static readonly List<FastPair> _fastPairs = new List<FastPair>();
+
+        private class FastPair
+        {
+            public dynamic Pic, Target;
+            public double L, T, R, B;      // 图片比卡片多出来的四边留白（点）
+        }
+
+        [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int vKey);
+
+        /// <summary>
+        /// 左键是不是按着。必须用 GetAsyncKeyState（全局物理状态），
+        /// Control.MouseButtons 走的是 GetKeyState，只反映"本线程处理过的消息"，
+        /// 在 PowerPoint 的 UI 线程里经常是滞后甚至一直是松开的 —— 拖动时判不出来。
+        /// </summary>
+        private static bool LeftDown() { return (GetAsyncKeyState(0x01) & 0x8000) != 0; }
 
         private static void StartWatch()
         {
@@ -408,13 +441,102 @@ namespace LiquidGlassAddin
             _watch.Interval = 180;
             _watch.Tick += OnWatchTick;
             _watch.Start();
+
+            // 拖动时另开一个快的：180ms 的跟手在拖动时就是"形状先走、玻璃一跳一跳追"，
+            // 用户根本看不出玻璃被拖到哪了。这个只做位置同步，不读 Tag、不触发渲染。
+            _fast = new System.Windows.Forms.Timer();
+            _fast.Interval = 25;
+            _fast.Tick += OnFastTick;
+
+            // 180ms 的 tick 要等"发现"形状动了才开快档，拖动开头会甩出 30pt 的偏差。
+            // 这个只读鼠标按键状态（不碰 COM），一按下就先把配对建好，拖起来就是贴着的。
+            _mouseWatch = new System.Windows.Forms.Timer();
+            _mouseWatch.Interval = 20;
+            _mouseWatch.Tick += OnMouseWatch;
+            _mouseWatch.Start();
             Log("watch started");
         }
 
         private static void StopWatch()
         {
             try { if (_watch != null) { _watch.Stop(); _watch.Dispose(); } } catch { }
-            _watch = null;
+            try { if (_fast != null) { _fast.Stop(); _fast.Dispose(); } } catch { }
+            try { if (_mouseWatch != null) { _mouseWatch.Stop(); _mouseWatch.Dispose(); } } catch { }
+            _watch = null; _fast = null; _mouseWatch = null;
+            _fastPairs.Clear();
+        }
+
+        private static void OnMouseWatch(object sender, EventArgs e)
+        {
+            bool down = LeftDown();
+            if (down == _wasDown) return;
+            _wasDown = down;
+            if (!down) return;                       // 松开交给 _fast 自己按静默收尾
+            try
+            {
+                dynamic slide = CurrentSlide();
+                if (slide == null) return;
+                BuildFastPairs(slide);
+                if (_fastPairs.Count > 0 && _fast != null && !_fast.Enabled)
+                {
+                    _fastQuiet = DateTime.UtcNow; _fastStart = DateTime.UtcNow;
+                    _fast.Start();
+                    Log("fast follow start pairs=" + _fastPairs.Count);
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>拖动时的快速跟手：只把玻璃的位置钉在它形状上，别的一概不做。</summary>
+        private static void OnFastTick(object sender, EventArgs e)
+        {
+            if (_fastPairs.Count == 0) { try { _fast.Stop(); } catch { } return; }
+            // 兜底：万一某个配对一直"追不上"（图片被锁、跨页…），别让 25ms 的循环一直占着 UI 线程
+            if ((DateTime.UtcNow - _fastStart).TotalSeconds > 8) { try { _fast.Stop(); } catch { } _fastPairs.Clear(); return; }
+            bool moved = false;
+            foreach (var p in _fastPairs)
+            {
+                try
+                {
+                    double l = (double)p.Target.Left, t = (double)p.Target.Top;
+                    double w = (double)p.Target.Width, h = (double)p.Target.Height;
+                    double nl = l - p.L, nt = t - p.T, nw = w + p.L + p.R, nh = h + p.T + p.B;
+                    if (Math.Abs((double)p.Pic.Left - nl) < 0.25 && Math.Abs((double)p.Pic.Top - nt) < 0.25 &&
+                        Math.Abs((double)p.Pic.Width - nw) < 0.25 && Math.Abs((double)p.Pic.Height - nh) < 0.25) continue;
+                    p.Pic.Left = (float)nl; p.Pic.Top = (float)nt;
+                    p.Pic.Width = (float)nw; p.Pic.Height = (float)nh;
+                    moved = true;
+                }
+                catch { }
+            }
+            if (moved) _fastQuiet = DateTime.UtcNow;
+            else if ((DateTime.UtcNow - _fastQuiet).TotalMilliseconds > 600) { try { _fast.Stop(); } catch { } _fastPairs.Clear(); }
+        }
+
+        /// <summary>鼠标按下时记下"正在被拖的形状 → 它的玻璃"，只跟这几对。</summary>
+        private static void BuildFastPairs(dynamic slide)
+        {
+            _fastPairs.Clear();
+            try
+            {
+                dynamic sel = _app.ActiveWindow.Selection;
+                int type = (int)sel.Type;
+                if (type != 2 && type != 3) return;
+                var ids = new HashSet<int>();
+                dynamic rng = sel.ShapeRange;
+                for (int i = 1; i <= (int)rng.Count; i++) { try { ids.Add((int)rng[i].Id); } catch { } }
+                if (ids.Count == 0) return;
+                foreach (dynamic g in GlassShapes(slide, false))
+                {
+                    var info = ReadInfo(g);
+                    if (info == null || info.TargetId == 0) continue;
+                    if (!ids.Contains(info.TargetId)) continue;      // 拖的是玻璃本身就不用跟，PowerPoint 自己会动
+                    dynamic t = FindShapeById(slide, info.TargetId);
+                    if (t == null) continue;
+                    _fastPairs.Add(new FastPair { Pic = g, Target = t, L = info.PadL, T = info.PadT, R = info.PadR, B = info.PadB });
+                }
+            }
+            catch { }
         }
 
         private static int _selTick;
@@ -457,7 +579,19 @@ namespace LiquidGlassAddin
                 try { slide = app.ActiveWindow.View.Slide; } catch { }
                 if (slide == null) return;
 
-                bool mouseDown = (Control.MouseButtons & MouseButtons.Left) != 0;
+                bool mouseDown = LeftDown();
+
+                // 鼠标按下 → 开快速跟手；松开 → 关掉（松手后交给正常重渲染）
+                try
+                {
+                    if (mouseDown)
+                    {
+                        if (_fast != null && !_fast.Enabled) { BuildFastPairs(slide); if (_fastPairs.Count > 0) _fast.Start(); }
+                    }
+                    else if (_fast != null && _fast.Enabled) { _fast.Stop(); _fastPairs.Clear(); }
+                }
+                catch { }
+
                 dynamic shapes = slide.Shapes;
                 int n = (int)shapes.Count;
 
@@ -540,6 +674,8 @@ namespace LiquidGlassAddin
                         }
                         WriteInfo(sh, info);
                         MarkDirty(slide, sh);
+                        // 形状已经在动了：开快档让玻璃贴上去（拖动时这条最先触发）
+                        if (_fast != null && !_fast.Enabled && !mouseDown) { BuildFastPairs(slide); if (_fastPairs.Count > 0) { _fastQuiet = DateTime.UtcNow; _fastStart = DateTime.UtcNow; _fast.Start(); } }
                     }
                     else if (glassMoved)
                     {
@@ -3154,6 +3290,18 @@ namespace LiquidGlassAddin
         {
             _app = app;
             RemoveGlass();
+        }
+
+        /// <summary>测试用：等价于"鼠标按下"时开快档（合成鼠标事件 PowerPoint 不认，用它验证跟随本身）。</summary>
+        public string StartFastWithApp(object app)
+        {
+            _app = app;
+            dynamic slide = CurrentSlide();
+            if (slide == null) return "没有幻灯片";
+            BuildFastPairs(slide);
+            if (_fastPairs.Count == 0) return "没有可跟随的玻璃";
+            if (_fast != null && !_fast.Enabled) { _fastQuiet = DateTime.UtcNow; _fastStart = DateTime.UtcNow; _fast.Start(); }
+            return "快档已开，配对数=" + _fastPairs.Count;
         }
 
         /// <summary>测试用：改一次参数，走的是和点功能区数值框完全相同的链路。</summary>

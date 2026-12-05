@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>LG_TUNE</title>
+<style>
+  body { margin: 0; background: #111; color: #ddd; font: 12px/1.5 monospace; }
+  #out { white-space: pre; padding: 10px; }
+</style>
+</head>
+<body>
+<pre id="out">running…</pre>
+<script src="../../studio/engine.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  const W = 960, H = 540;
+
+  /* 背景：渐变 + 硬边条纹 + 小色块。色散看的是"边缘附近颜色有没有分开"，
+     条纹越硬、颜色越纯，越容易量出来；纹理看的是"平面区域有没有颗粒"。 */
+  function makeBg() {
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const x = c.getContext('2d');
+    const g = x.createLinearGradient(0, 0, W, H);
+    g.addColorStop(0, '#1b2b6b'); g.addColorStop(0.45, '#c0392b');
+    g.addColorStop(0.7, '#16a085'); g.addColorStop(1, '#f1c40f');
+    x.fillStyle = g; x.fillRect(0, 0, W, H);
+    for (let i = 0; i < 40; i++) {
+      x.fillStyle = i % 2 ? 'rgba(255,255,255,.9)' : 'rgba(0,0,0,.75)';
+      x.fillRect(i * 24, 0, 2, H);
+    }
+    x.font = 'bold 46px sans-serif'; x.fillStyle = '#fff';
+    x.fillText('Liquid Glass 0123456789', 60, 120);
+    for (let i = 0; i < 8; i++) {
+      x.beginPath();
+      x.arc(120 + i * 110, 320, 30 + i * 4, 0, Math.PI * 2);
+      x.fillStyle = ['#fff', '#0af', '#f60', '#0f8'][i % 4];
+      x.fill();
+    }
+    return c;
+  }
+
+  const BASE = {
+    x: 480, y: 270, w: 520, h: 300, r: 36, corner: 4, shape: 0,
+    bezel: 10, thickness: 44, ior: 1.52, blur: 0,
+    edgeBend: .78, edgeAngle: 1.15, refract: 1.0, mag: .013,
+    dispersion: .50, dispDepth: 0, glowWidth: 3.2,
+    grain: .55, grainAngle: 0, grainScale: 1.31,
+    tint: .04, tintColor: [1, 1, 1], spec: 1.15,
+    shadow: .50, shadowY: 16, inner: .55, opacity: 1,
+    light: [-0.55, -0.83]
+  };
+
+  let renderer = null, bgImg = null;
+
+  function render(card) {
+    if (!renderer) renderer = new LiquidGlass(document.createElement('canvas'));
+    renderer.configure(W, H);
+    renderer.setBackground({ type: 'image', el: bgImg });
+    renderer.setCards([card]);
+    renderer.render(0);
+    const cv = renderer.capture({ alpha: true, scale: 1 });
+    return cv.getContext('2d').getImageData(0, 0, W, H).data;
+  }
+
+  function diff(a, b, box) {
+    let sum = 0, n = 0, max = 0, changed = 0, tot = 0;
+    for (let y = box.y0; y < box.y1; y++) {
+      for (let x = box.x0; x < box.x1; x++) {
+        const i = (y * W + x) * 4;
+        tot++;
+        const d = Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]);
+        if (d > 6) changed++;
+        sum += d / 3; n++;
+        if (d / 3 > max) max = d / 3;
+      }
+    }
+    return { mean: +(sum / n).toFixed(2), max: +max.toFixed(1), pct: +(100 * changed / tot).toFixed(2) };
+  }
+
+  function card(over) { return Object.assign({}, BASE, over); }
+
+  function run() {
+    const full = { x0: 0, x1: W, y0: 0, y1: H };
+    const box = { x0: Math.round(BASE.x - BASE.w / 2 - 40), x1: Math.round(BASE.x + BASE.w / 2 + 40),
+                  y0: Math.round(BASE.y - BASE.h / 2 - 40), y1: Math.round(BASE.y + BASE.h / 2 + 40) };
+    const lines = [];
+
+    function pair(tag, a, b, bx) {
+      const d = diff(render(card(a)), render(card(b)), bx || box);
+      lines.push((tag + '                              ').slice(0, 34) +
+        'mean=' + String(d.mean).padStart(6) + '  max=' + String(d.max).padStart(6) +
+        '  px%=' + String(d.pct).padStart(6));
+    }
+
+    /* 色散范围：同一个色散值下，0 / 50 / 100 之间应该逐级明显 */
+    for (const disp of [0.50, 1.50]) {
+      pair('范围 0→50   (色散 ' + (disp * 100 | 0) + ')', { dispersion: disp, dispDepth: 0 }, { dispersion: disp, dispDepth: .5 });
+      pair('范围 50→100 (色散 ' + (disp * 100 | 0) + ')', { dispersion: disp, dispDepth: .5 }, { dispersion: disp, dispDepth: 1 });
+      pair('范围 0→100  (色散 ' + (disp * 100 | 0) + ')', { dispersion: disp, dispDepth: 0 }, { dispersion: disp, dispDepth: 1 });
+    }
+    /* 色散强度：同一个范围下，50 / 150 */
+    pair('色散 50→150 (范围 0) ', { dispersion: .5, dispDepth: 0 }, { dispersion: 1.5, dispDepth: 0 });
+    pair('色散 50→150 (范围 50)', { dispersion: .5, dispDepth: .5 }, { dispersion: 1.5, dispDepth: .5 });
+    pair('色散 0→50   (范围 50)', { dispersion: 0, dispDepth: .5 }, { dispersion: .5, dispDepth: .5 });
+    /* 大弧边下再量一次 */
+    pair('色散 50→150 (bezel 40)', { dispersion: .5, dispDepth: .5, bezel: 40 }, { dispersion: 1.5, dispDepth: .5, bezel: 40 });
+
+    /* 纹理 */
+    pair('纹理 0→50            ', { grain: 0 }, { grain: .5 });
+    pair('纹理 50→100          ', { grain: .5 }, { grain: 1 });
+    pair('纹理 0→100           ', { grain: 0 }, { grain: 1 });
+    pair('粗细 10→60 (强度 100)', { grain: 1, grainScale: .5 }, { grain: 1, grainScale: 6 });
+    pair('方向 0→90 (强度 100) ', { grain: 1, grainAngle: 0 }, { grain: 1, grainAngle: 90 });
+
+    /* 顺便量一下默认预设里这三项的"存在感" */
+    pair('默认 vs 无纹理        ', {}, { grain: 0 });
+
+    document.getElementById('out').textContent = 'TUNE_START\n' + lines.join('\n') + '\nTUNE_END';
+    document.title = 'LG_TUNE_DONE';
+  }
+
+  const img = new Image();
+  img.onload = function () { bgImg = img; try { run(); } catch (e) {
+    document.getElementById('out').textContent = 'ERR ' + (e && (e.stack || e.message) || e);
+    document.title = 'LG_TUNE_ERR';
+  } };
+  img.onerror = function () { document.getElementById('out').textContent = 'ERR bg load'; };
+  img.src = makeBg().toDataURL('image/png');
+})();
+</script>
+</body>
+</html>

@@ -164,6 +164,18 @@ float hash21(vec2 p){
   return fract(p.x * p.y);
 }
 
+/* 有格子尺寸的值噪声：纹理要"看得出格子"才谈得上方向和粗细，
+   逐像素白噪声导出成 JPEG 再缩放之后会被平均掉，等于没有。 */
+float vnoise(vec2 p){
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = hash21(i);
+  float b = hash21(i + vec2(1.0, 0.0));
+  float c = hash21(i + vec2(0.0, 1.0));
+  float d = hash21(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
 float sdShape(vec2 p, vec2 b, float r, float n){
   if (r > min(b.x, b.y) * 0.995) n = 2.0;
   vec2 q = abs(p) - b + r;
@@ -276,8 +288,14 @@ void main(){
      以前是给折射偏移乘 (1±disp)，偏移本身在中心区域接近 0，乘完还是 0，
      所以改了看不出变化。改成独立的像素偏移，强度只跟色散值和厚度有关。
      "色散范围"控制它从轮廓往里延伸多深：0 = 只贴边一圈，1 = 整个倒角带 */
-  float reach = mix(0.45, 1.0, clamp(uDispDepth, 0.0, 1.0));
-  float dispPx = uDispersion * 9.0 * thicknessK * (1.0 - smoothstep(0.0, reach, ur));
+  /* "色散范围"直接给彩色边的像素宽度，而不是占倒角带的百分比：
+     倒角带一窄（默认 bezel=10 只有 15px），0.45 和 1.0 都挤在十几像素里，看着一模一样。 */
+  float depth = clamp(uDispDepth, 0.0, 1.0);
+  float reachPx = mix(6.0, max(bandW * 3.4, 12.0), depth);
+  /* 范围越大，红蓝分离也越大：只放宽"作用区域"而不加分离量的话，
+     分离量只有几个像素，范围从 28px 拉到 52px 看起来还是一样的。 */
+  float splitPx = min(uDispersion * (7.0 + 15.0 * depth) * thicknessK, min(uHalf.x, uHalf.y) * 0.45);
+  float dispPx = splitPx * (1.0 - smoothstep(reachPx * 0.30, reachPx, dist));
   vec2 dOffUv = -grad * dispPx / uRes;
   vec3 col;
 
@@ -322,11 +340,16 @@ void main(){
   float topRim = (1.0 - smoothstep(0.0, 2.6, dist)) * clamp(-grad.y, 0.0, 1.0);
   col += vec3(topRim * uSpec * 0.22);
 
-  /* 表面微颗粒：真实玻璃不是纯色平面 */
+  /* 表面纹理：真实玻璃不是纯色平面。
+     以前是逐像素白噪声、振幅只有 ±2.5%，导出成 JPEG 再缩放就被平均掉了，
+     所以"纹理强度/方向/粗细"三个参数怎么调都看不出变化。
+     现在是有格子尺寸的值噪声、沿一个方向拉长：方向转一下、粗细拉一下都看得见。 */
   float ca = cos(uGrainAngle), sa = sin(uGrainAngle);
-  vec2 gp = mat2(ca, -sa, sa, ca) * fragPx * uGrainScale;
-  float g = hash21(gp) - 0.5;
-  col += g * 0.05 * uGrain;
+  vec2 rp = mat2(ca, -sa, sa, ca) * p;                  // 转到纹理坐标系
+  float gs = max(uGrainScale, 0.2);
+  vec2 gp = vec2(rp.x * 0.140, rp.y * 0.075) / gs;      // 沿 x 拉长的细纹；gs 越大越粗
+  float g = vnoise(gp) * 0.62 + vnoise(gp * 2.35 + 7.3) * 0.38 - 0.5;
+  col += g * 0.15 * uGrain;
 
   float alpha = (1.0 - smoothstep(-0.6, 0.9, sd)) * uOpacity;
   o = vec4(col, alpha);

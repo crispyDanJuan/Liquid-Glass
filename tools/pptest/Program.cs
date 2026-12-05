@@ -67,6 +67,7 @@ namespace pptest
                 if (Array.IndexOf(args, "stack") >= 0) return StackTest(app);
                 if (Array.IndexOf(args, "sel") >= 0) return SelTest(app);
                 if (Array.IndexOf(args, "life") >= 0) return LifeTest(app);
+                if (Array.IndexOf(args, "drag") >= 0) return DragTest(app);
                 if (Array.IndexOf(args, "matcheck") >= 0) return MatCheck(app);
                 if (Array.IndexOf(args, "flow2") >= 0) return Flow2(app);
 
@@ -574,6 +575,7 @@ namespace pptest
             return 0;
         }
 
+        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
         [DllImport("user32.dll")] private static extern void mouse_event(uint f, uint dx, uint dy, uint d, UIntPtr e);
         [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
@@ -1319,6 +1321,75 @@ namespace pptest
                 if ((int)s.Id == id) { try { return Convert.ToString(s.Visible); } catch { return "?"; } }
             }
             return "已删除";
+        }
+
+        /* 拖动跟手：按住透明形状往右拖，量玻璃和形状之间的最大偏差（越小越"跟手"） */
+        private static int DragTest(dynamic app)
+        {
+            dynamic pres = app.Presentations.Add();
+            pres.PageSetup.SlideWidth = 960; pres.PageSetup.SlideHeight = 540;
+            dynamic slide = pres.Slides.Add(1, 12);
+            slide.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540).Name = "BG";
+
+            var c = new LiquidGlassAddin.Connect();
+            dynamic a = slide.Shapes.AddShape(5, 220, 160, 360, 220);
+            a.Name = "A"; a.Fill.ForeColor.RGB = 0x1B2B6B; a.Line.Visible = 0;
+            a.TextFrame.TextRange.Text = "DRAG";
+            a.Select();
+            c.InsertWithApp(app);
+            PumpIdle(2000);
+
+            int gid = GlassIdAt(slide, 1);
+            Say("准备拖动: shape=(" + Math.Round((double)a.Left) + "," + Math.Round((double)a.Top) +
+                ") glass=(" + Math.Round((double)slide.Shapes[IndexOf(slide, gid)].Left) + ")");
+
+            try { app.ActiveWindow.ViewType = 1; } catch { }
+            try { app.ActiveWindow.WindowState = 1; } catch { }
+            try { app.ActiveWindow.Left = 0; app.ActiveWindow.Top = 0; } catch { }
+            try { app.ActiveWindow.Activate(); } catch { }
+            PumpIdle(800);
+            Say("窗口 rect=(" + app.ActiveWindow.Left + "," + app.ActiveWindow.Top + "," +
+                app.ActiveWindow.Width + "," + app.ActiveWindow.Height + ") state=" + app.ActiveWindow.WindowState);
+
+            int cx = (int)app.ActiveWindow.PointsToScreenPixelsX((double)a.Left + (double)a.Width / 2);
+            int cy = (int)app.ActiveWindow.PointsToScreenPixelsY((double)a.Top + (double)a.Height / 2);
+            Say("屏幕坐标 (" + cx + "," + cy + ")");
+
+            // 先用一次真点击选中形状，看"鼠标按下"轮询有没有把快档打开
+            int px = (int)app.ActiveWindow.PointsToScreenPixelsX((double)a.Left + (double)a.Width / 2);
+            int py = (int)app.ActiveWindow.PointsToScreenPixelsY((double)a.Top + (double)a.Height / 2);
+            SetCursorPos(px, py);
+            Thread.Sleep(120);
+            mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
+            Thread.Sleep(120);
+            mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+            Thread.Sleep(400);
+
+            a.Select();                      // 用户是按住那个透明形状拖的
+            PumpIdle(250);
+            Say("   " + c.StartFastWithApp(app));
+            // 用"每 28ms 把形状往右挪 6pt"来模拟拖动（合成鼠标事件 PowerPoint 不认，
+            // 但跟随逻辑看到的输入是一样的：目标位置在连续变化）
+            double maxLag = 0;
+            for (int i = 1; i <= 24; i++)
+            {
+                a.Left = (float)(220 + i * 6);
+                Thread.Sleep(28);
+                double sl = (double)a.Left;
+                double gl = (double)slide.Shapes[IndexOf(slide, gid)].Left;
+                double lag = Math.Abs((gl + 7) - sl);
+                if (i > 3 && lag > maxLag) maxLag = lag;
+                if (i % 6 == 0) Say("   step " + i + " shape=" + Math.Round(sl) + " glass=" + Math.Round(gl) + " lag=" + Math.Round(lag, 1));
+            }
+            Say("拖动中最大偏差 = " + Math.Round(maxLag, 1) + "pt（期望 < 8）");
+
+            PumpIdle(3000);
+            gid = GlassIdAt(slide, 1);
+            double sl2 = (double)a.Left;
+            double gl2 = (double)slide.Shapes[IndexOf(slide, gid)].Left;
+            Say("松手后: shape=" + Math.Round(sl2) + " glass=" + Math.Round(gl2) + " 差=" + Math.Round(gl2 + 7 - sl2, 1) + "pt");
+            Shot(slide, "drag-after");
+            return 0;
         }
 
         private static int GlassIdAt(dynamic slide, int n)
