@@ -70,6 +70,7 @@ namespace pptest
                 if (Array.IndexOf(args, "drag") >= 0) return DragTest(app);
                 if (Array.IndexOf(args, "bgmove") >= 0) return BgMoveTest(app);
                 if (Array.IndexOf(args, "anim") >= 0) return AnimTest(app);
+                if (Array.IndexOf(args, "animui") >= 0) return AnimUi();
                 if (Array.IndexOf(args, "matcheck") >= 0) return MatCheck(app);
                 if (Array.IndexOf(args, "flow2") >= 0) return Flow2(app);
 
@@ -1046,6 +1047,38 @@ namespace pptest
 
         /* 叠放：上面那块玻璃应该把下面那块折进去，而不是直接透视到背景 */
 
+
+        /* 录制动画的设置面板长什么样：截个图看控件有没有排歪 */
+        private static int AnimUi()
+        {
+            var f = new LiquidGlassAddin.AnimForm();
+            f.StartPosition = FormStartPosition.Manual;
+            f.Location = new Point(120, 80);
+            f.Shown += (s, e) =>
+            {
+                var t = new System.Windows.Forms.Timer { Interval = 900 };
+                t.Tick += (s2, e2) =>
+                {
+                    t.Stop();
+                    try
+                    {
+                        // 屏幕可能锁着，CopyFromScreen 抓不到东西：直接让窗口自己画到 bitmap
+                        using (var bmp = new Bitmap(f.Width, f.Height))
+                        {
+                            f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
+                            bmp.Save(Path.Combine(_out, "anim-ui.png"), ImageFormat.Png);
+                        }
+                        Say("   面板截图 " + f.Width + "x" + f.Height);
+                    }
+                    catch (Exception ex) { Say("   截图失败: " + ex.Message); }
+                    f.Close();
+                };
+                t.Start();
+            };
+            Application.Run(f);
+            return 0;
+        }
+
         /* 动画录制：应用玻璃 → 录制一段右移+旋转 → 检查视频形状与文件 */
         private static int AnimTest(dynamic app)
         {
@@ -1074,7 +1107,7 @@ namespace pptest
 
             Say("== 录制：右移 40% / 旋转 12° / 2.0 秒 / 缓入缓出 ==");
             var sw = Stopwatch.StartNew();
-            string r = c.RecordAnimWithApp(app, "right", 40, 12, 2.0, "inout", true);
+            string r = c.RecordAnimWithApp(app, "right", 40, 12, 2.0, "inout", 1.0, true);
             Say("   " + sw.ElapsedMilliseconds + "ms  " + r);
 
             Say("== 录制后形状表 ==");

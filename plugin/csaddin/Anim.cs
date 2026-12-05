@@ -15,9 +15,10 @@ namespace LiquidGlassAddin
         public string Move = "right";   // right / left / up / down / spin
         public double DistPct = 55;     // 位移量，按幻灯片宽/高的百分比
         public double RotDeg = 0;       // 起止旋转差（度）
-        public double Dur = 3.0;        // 秒
+        public double Dur = 3.0;        // 秒（= 速度：位移 / 时长）
         public int Fps = 30;
-        public bool EaseInOut = true;
+        public string Ease = "inout";   // linear / in / out / inout
+        public double EaseStrength = 1.0;   // 0 = 接近匀速，1 = 标准曲线
         public bool KeepOriginal = true;
     }
 
@@ -201,7 +202,7 @@ namespace LiquidGlassAddin
             for (int i = 0; i < plan.Frames; i++)
             {
                 double t = (double)i / (plan.Frames - 1);
-                double e = spec.EaseInOut ? t * t * (3 - 2 * t) : t;
+                double e = EaseAt(t, spec.Ease, spec.EaseStrength);
                 double cx = (c0x + dx * e) * pxPerPt - x0;
                 double cy = (c0y + dy * e) * pxPerPt - y0;
                 var card = BuildCardDict(info.Params, k, cx, cy, W * pxPerPt, H * pxPerPt, radiusPx, info.ShapeCode);
@@ -211,6 +212,22 @@ namespace LiquidGlassAddin
 
             plan.Mp4 = Path.Combine(AnimDir, "anim_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + ".mp4");
             return plan;
+        }
+
+        /// <summary>
+        /// 缓动曲线。t∈[0,1]，s∈[0,1] 是"强度"：0 就是匀速，1 是标准曲线。
+        /// in  = 开头慢、末尾全速；out = 开头全速、末尾慢；inout = 两头都慢。
+        /// </summary>
+        private static double EaseAt(double t, string kind, double s)
+        {
+            if (s <= 0.001) return t;
+            switch (kind)
+            {
+                case "in": return Math.Pow(t, 1 + 2 * s);
+                case "out": return 1 - Math.Pow(1 - t, 1 + 2 * s);
+                case "inout": return (1 - s) * t + s * (t * t * (3 - 2 * t));
+                default: return t;
+            }
         }
 
         /// <summary>逐帧渲染 + 编码（纯后台，不碰 COM）。</summary>
@@ -318,7 +335,7 @@ namespace LiquidGlassAddin
         }
 
         public string RecordAnimWithApp(object app, string move, double distPct, double rotDeg,
-                                        double dur, string ease, bool keep)
+                                        double dur, string ease, double easeStrength, bool keep)
         {
             _app = app;
             try
@@ -338,7 +355,8 @@ namespace LiquidGlassAddin
                 {
                     Move = string.IsNullOrEmpty(move) ? "right" : move,
                     DistPct = distPct, RotDeg = rotDeg, Dur = dur,
-                    EaseInOut = ease != "linear", KeepOriginal = keep
+                    Ease = string.IsNullOrEmpty(ease) ? "linear" : ease,
+                    EaseStrength = easeStrength, KeepOriginal = keep
                 };
                 AnimPlan plan = BuildPlan(slide, glass, info, spec, sw, sh);
                 RenderPlan(plan);

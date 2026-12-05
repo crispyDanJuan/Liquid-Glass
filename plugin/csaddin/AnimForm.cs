@@ -4,12 +4,13 @@ using System.Windows.Forms;
 
 namespace LiquidGlassAddin
 {
-    /// <summary>录制动画的设置面板（P1：方向 + 位移 + 旋转 + 时长 + 缓动）。</summary>
-    internal class AnimForm : Form
+    /// <summary>录制动画的设置面板：方向 / 位移 / 旋转 / 时长（速度）/ 缓动。</summary>
+    public class AnimForm : Form
     {
         private ComboBox _move, _ease;
-        private NumericUpDown _dist, _rot, _dur;
+        private NumericUpDown _dist, _rot, _dur, _strength;
         private CheckBox _keep;
+        private Label _speed;
 
         internal AnimSpec Spec;
 
@@ -30,13 +31,13 @@ namespace LiquidGlassAddin
             public IntPtr Handle { get { return _h; } }
         }
 
-        internal AnimForm()
+        public AnimForm()
         {
             Text = "录制液态玻璃动画";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             StartPosition = FormStartPosition.CenterParent;
             MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
-            ClientSize = new Size(376, 268);
+            ClientSize = new Size(392, 296);
             Font = new Font("Microsoft YaHei UI", 9f);
 
             int y = 16;
@@ -44,7 +45,7 @@ namespace LiquidGlassAddin
             AddLabel("运动方向", y);
             _move = new ComboBox();
             _move.DropDownStyle = ComboBoxStyle.DropDownList;
-            _move.SetBounds(126, y - 3, 230, 26);
+            _move.SetBounds(130, y - 3, 236, 26);
             _move.Items.AddRange(new object[] { "向右平移", "向左平移", "向下平移", "向上平移", "原地旋转" });
             _move.SelectedIndex = 0;
             Controls.Add(_move);
@@ -52,50 +53,57 @@ namespace LiquidGlassAddin
 
             AddLabel("位移（页面 %）", y);
             _dist = Num(0, 100, 1, 55, 0);
-            _dist.SetBounds(126, y - 3, 90, 26);
+            _dist.SetBounds(130, y - 3, 90, 26);
+            _dist.ValueChanged += delegate { UpdateSpeed(); };
             Controls.Add(_dist);
-            var tip1 = new Label();
-            tip1.Text = "占幻灯片宽（或高）的比例";
-            tip1.ForeColor = SystemColors.GrayText;
-            tip1.SetBounds(222, y + 2, 160, 20);
-            Controls.Add(tip1);
+            AddHint("占页面宽 / 高的比例", 226, y);
             y += 36;
 
             AddLabel("旋转角度（度）", y);
             _rot = Num(-360, 360, 1, 0, 0);
-            _rot.SetBounds(126, y - 3, 90, 26);
+            _rot.SetBounds(130, y - 3, 90, 26);
             Controls.Add(_rot);
-            var tip2 = new Label();
-            tip2.Text = "从 0 转到这个角度";
-            tip2.ForeColor = SystemColors.GrayText;
-            tip2.SetBounds(222, y + 2, 160, 20);
-            Controls.Add(tip2);
+            AddHint("从 0 转到这个角度", 226, y);
             y += 36;
 
             AddLabel("时长（秒）", y);
-            _dur = Num(0.5m, 20m, 0.5m, 3m, 1);
-            _dur.SetBounds(126, y - 3, 90, 26);
+            _dur = Num(0.3m, 30m, 0.1m, 3m, 1);
+            _dur.SetBounds(130, y - 3, 90, 26);
+            _dur.ValueChanged += delegate { UpdateSpeed(); };
             Controls.Add(_dur);
+            _speed = new Label();
+            _speed.ForeColor = SystemColors.GrayText;
+            _speed.SetBounds(226, y + 2, 170, 20);
+            Controls.Add(_speed);
             y += 36;
 
             AddLabel("缓动", y);
             _ease = new ComboBox();
             _ease.DropDownStyle = ComboBoxStyle.DropDownList;
-            _ease.SetBounds(126, y - 3, 140, 26);
-            _ease.Items.AddRange(new object[] { "缓入缓出", "匀速" });
+            _ease.SetBounds(130, y - 3, 104, 26);
+            _ease.Items.AddRange(new object[] { "匀速", "缓入（尾快）", "缓出（头快）", "缓入缓出" });
             _ease.SelectedIndex = 0;
             Controls.Add(_ease);
-            y += 34;
+
+            var l2 = new Label();
+            l2.Text = "强度";
+            l2.SetBounds(244, y + 2, 36, 20);
+            Controls.Add(l2);
+
+            _strength = Num(0, 100, 10, 100, 0);
+            _strength.SetBounds(282, y - 3, 60, 26);
+            Controls.Add(_strength);
+            y += 38;
 
             _keep = new CheckBox();
-            _keep.Text = "保留原玻璃（隐藏，可在选择窗格里恢复）";
+            _keep.Text = "保留原玻璃（隐藏原件）";
             _keep.Checked = true;
-            _keep.SetBounds(126, y, 240, 24);
+            _keep.SetBounds(130, y, 250, 24);
             Controls.Add(_keep);
 
             var ok = new Button();
             ok.Text = "开始录制";
-            ok.SetBounds(196, 228, 100, 28);
+            ok.SetBounds(212, 252, 100, 28);
             ok.Click += delegate
             {
                 Spec = new AnimSpec
@@ -104,7 +112,8 @@ namespace LiquidGlassAddin
                     DistPct = (double)_dist.Value,
                     RotDeg = (double)_rot.Value,
                     Dur = (double)_dur.Value,
-                    EaseInOut = _ease.SelectedIndex == 0,
+                    Ease = new[] { "linear", "in", "out", "inout" }[_ease.SelectedIndex],
+                    EaseStrength = (double)_strength.Value / 100.0,
                     KeepOriginal = _keep.Checked
                 };
                 DialogResult = DialogResult.OK;
@@ -114,19 +123,38 @@ namespace LiquidGlassAddin
 
             var cancel = new Button();
             cancel.Text = "取消";
-            cancel.SetBounds(302, 228, 60, 28);
+            cancel.SetBounds(318, 252, 60, 28);
             cancel.DialogResult = DialogResult.Cancel;
             Controls.Add(cancel);
 
             AcceptButton = ok;
             CancelButton = cancel;
+
+            UpdateSpeed();
+        }
+
+        /// <summary>把"位移 + 时长"翻译成看得懂的速度，省得用户自己算。</summary>
+        private void UpdateSpeed()
+        {
+            if (_speed == null || _dist == null || _dur == null) return;
+            double v = (double)_dist.Value / Math.Max(0.1, (double)_dur.Value);
+            _speed.Text = "≈ " + v.ToString("0.0") + " % 页面 / 秒";
         }
 
         private void AddLabel(string text, int y)
         {
             var l = new Label();
             l.Text = text;
-            l.SetBounds(18, y + 2, 104, 22);
+            l.SetBounds(18, y + 2, 108, 22);
+            Controls.Add(l);
+        }
+
+        private void AddHint(string text, int x, int y)
+        {
+            var l = new Label();
+            l.Text = text;
+            l.ForeColor = SystemColors.GrayText;
+            l.SetBounds(x, y + 2, 160, 20);
             Controls.Add(l);
         }
 
