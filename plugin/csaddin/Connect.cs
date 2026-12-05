@@ -419,6 +419,7 @@ namespace LiquidGlassAddin
         private static readonly List<int> _repairRebuild = new List<int>();   // 复制粘贴后需要"重新应用一遍"的玻璃
         private static readonly HashSet<int> _dupDone = new HashSet<int>();   // 已经补过形状的玻璃（防止每拍都补一个，形状越补越多）
         private static int _ghostTick;
+        private static int _sigTick;
         private static System.Windows.Forms.Timer _fast;                 // 拖动时的"跟手"定时器
         private static DateTime _fastQuiet = DateTime.MinValue;           // 最近一次"还有偏差"的时刻
         private static DateTime _fastStart = DateTime.MinValue;           // 快档启动时刻（兜底：最多跑 8 秒）
@@ -485,21 +486,10 @@ namespace LiquidGlassAddin
             _wasDown = down;
             if (!down)
             {
+                // 松手：把玻璃图片摆到形状的新位置、写回 Tag、标记重渲染。
+                // 注意顺序：**先挪图片再写 Tag**。以前只写 Tag 不挪图，
+                // 下一拍就会判成"玻璃自己跑了"，反过来把形状拽回原位 —— 就是"松手框跳回去"。
                 EndDragPreview();
-                // 松手：快档把图片挪过了，Tag 里还是旧位置 —— 不补的话下一拍会判成"玻璃动了"，
-                // 反过来把形状拽回去。这里按形状（拖动的主导方）把记录对齐。
-                foreach (var fp in _fastPairs)
-                {
-                    try
-                    {
-                        var inf = ReadInfo(fp.Pic);
-                        if (inf == null) continue;
-                        inf.Left = (double)fp.Target.Left; inf.Top = (double)fp.Target.Top;
-                        inf.Width = (double)fp.Target.Width; inf.Height = (double)fp.Target.Height;
-                        WriteInfo(fp.Pic, inf);
-                    }
-                    catch { }
-                }
                 return;
             }
             try
@@ -593,7 +583,7 @@ namespace LiquidGlassAddin
                     {
                         Pic = g, Target = t,
                         L = info.PadL, T = info.PadT, R = info.PadR, B = info.PadB,
-                        CardPng = anyGlass ? null : MakeCardPreview(info)
+                        CardPng = anyGlass ? null : MakeCardPreview(info, g)
                     });
                 }
             }
@@ -604,12 +594,20 @@ namespace LiquidGlassAddin
         /// 把玻璃 PNG 裁成"卡片本身"（去掉投影留白），存成一张临时图。
         /// 拖动时用它当形状的图片填充 —— 见 BeginDragPreview 的说明。
         /// </summary>
-        private static string MakeCardPreview(GlassInfo info)
+        private static string MakeCardPreview(GlassInfo info, dynamic pic)
         {
             try
             {
-                if (info == null || string.IsNullOrEmpty(info.Png) || !File.Exists(info.Png)) return null;
-                using (var bmp = new Bitmap(info.Png))
+                string src = info == null ? null : info.Png;
+                if (string.IsNullOrEmpty(src) || !File.Exists(src))
+                {
+                    // 老版本做的玻璃 Tag 里没有 png 路径：现场把图片导出来用
+                    if (pic == null) return null;
+                    src = Path.Combine(WorkDir, "exp_" + Guid.NewGuid().ToString("N") + ".png");
+                    pic.Export(src, 2, 0, 0, 0);          // 2 = ppShapeFormatPNG
+                }
+                if (info == null || !File.Exists(src)) return null;
+                using (var bmp = new Bitmap(src))
                 {
                     double wPt = info.Width + info.PadL + info.PadR;
                     double hPt = info.Height + info.PadT + info.PadB;
@@ -667,27 +665,35 @@ namespace LiquidGlassAddin
 
             foreach (var p in _fastPairs)
             {
-                if (!p.Previewing) continue;
+                bool wasPreview = p.Previewing;
                 p.Previewing = false;
-                try { ApplyTargetLook(p.Target); } catch { }     // 还原成"透明但点得到"
+                if (wasPreview) { try { ApplyTargetLook(p.Target); } catch { } }   // 还原成"透明但点得到"
+
                 try
                 {
-                    // 先按形状的新位置摆好，再显示 —— 否则会闪一下拖动前的位置
+                    // 先按形状的新位置摆好图片，**确认摆上了**再写 Tag
                     double l = (double)p.Target.Left, t = (double)p.Target.Top;
                     double w = (double)p.Target.Width, h = (double)p.Target.Height;
                     p.Pic.Left = (float)(l - p.L); p.Pic.Top = (float)(t - p.T);
                     p.Pic.Width = (float)(w + p.L + p.R); p.Pic.Height = (float)(h + p.T + p.B);
-                    var inf = ReadInfo(p.Pic);
-                    if (inf != null)
+
+                    double nl = (double)p.Pic.Left, nt = (double)p.Pic.Top;
+                    if (Math.Abs(nl - (l - p.L)) < 1.5 && Math.Abs(nt - (t - p.T)) < 1.5)
                     {
-                        inf.Left = l; inf.Top = t; inf.Width = w; inf.Height = h;
-                        WriteInfo(p.Pic, inf);
+                        var inf = ReadInfo(p.Pic);
+                        if (inf != null)
+                        {
+                            inf.Left = l; inf.Top = t; inf.Width = w; inf.Height = h;
+                            WriteInfo(p.Pic, inf);
+                        }
+                        if (slide != null) MarkDirty(slide, p.Pic);
                     }
-                    if (slide != null) MarkDirty(slide, p.Pic);
+                    else Log("end drag: 图片没能挪到位，留给下一拍跟随");
                 }
                 catch { }
-                try { p.Pic.Visible = -1; } catch { }
-                try { File.Delete(p.CardPng); } catch { }
+
+                if (wasPreview) { try { p.Pic.Visible = -1; } catch { } }
+                try { if (p.CardPng != null) File.Delete(p.CardPng); } catch { }
                 p.CardPng = null;
             }
         }
@@ -849,6 +855,9 @@ namespace LiquidGlassAddin
 
                 // 图层结构变了（在玻璃下面新插/删掉/调了层级）→ 缓存的背景已经不对了，得重截
                 CheckBackdropStack(slide, shapes, n, isGlassAt, idAt, glassInfoAt, mouseDown);
+
+                // 背景有没有被挪过（挪背景图、挪装饰形状）——每 4 拍查一次，变了就排队重截
+                if (++_sigTick >= 4) { _sigTick = 0; CheckBackdropSig(slide, n, isGlassAt, idAt, glassInfoAt); }
 
                 // 玻璃被直接删掉后，形状会剩一层 100% 透明的填充（看不见但点得到）→ 恢复原样。
                 // 每 8 拍查一次，别每拍都去读一堆 Tag。
@@ -1051,6 +1060,23 @@ namespace LiquidGlassAddin
         /// 图片里还是旧背景，看着就像玻璃直接透到底、忽略了中间那层。
         /// 这里数一下每个玻璃下面压着几个非玻璃、非目标的形状，跟截图时记的 BgN 对不上就排一次重截。
         /// </summary>
+        /// <summary>背景被挪动/缩放过 → 这张玻璃的底已经不对了，排队重截。</summary>
+        private static void CheckBackdropSig(dynamic slide, int n, bool[] isGlassAt, int[] idAt, GlassInfo[] infoAt)
+        {
+            for (int i = 1; i <= n; i++)
+            {
+                if (!isGlassAt[i]) continue;
+                var info = infoAt[i];
+                if (info == null || info.BgSig == 0) continue;
+                try
+                {
+                    long sig = BackdropSig(slide, i, info.TargetId);
+                    if (sig != info.BgSig && !_recapForce.Contains(idAt[i])) _recapForce.Add(idAt[i]);
+                }
+                catch { }
+            }
+        }
+
         private static void CheckBackdropStack(dynamic slide, dynamic shapes, int n,
             bool[] isGlassAt, int[] idAt, GlassInfo[] infoAt, bool mouseDown)
         {
@@ -1540,13 +1566,14 @@ namespace LiquidGlassAddin
                 {
                     if (dir > 0)
                     {
-                        // 先抬形状，再抬玻璃：中间不会出现"玻璃盖住文字"的一帧
+                        // 上移：先抬形状，再把玻璃钉回"形状下面一层"
                         t.ZOrder(2);
-                        g.ZOrder(2);
+                        int gz = ZOf(t) - 1;
+                        if (gz >= 1 && ZOf(g) != gz) SetZ(g, gz);
                     }
                     else
                     {
-                        // 别把玻璃沉到满版背景图后面：那样它就彻底看不见了
+                        // 下移：先沉玻璃，再把形状钉回"玻璃上面一层"
                         int bgIdx = 0;
                         try
                         {
@@ -1561,7 +1588,8 @@ namespace LiquidGlassAddin
                         catch { }
                         if (bgIdx > 0 && ZOf(g) <= bgIdx + 1) { Log("zorder pair: 已经贴着背景，不再下移"); continue; }
                         g.ZOrder(3);
-                        t.ZOrder(3);
+                        int tz = ZOf(g) + 1;
+                        if (ZOf(t) != tz) SetZ(t, tz);
                     }
                     int gid = 0; try { gid = (int)g.Id; } catch { }
                     if (gid != 0 && !_recapForce.Contains(gid)) _recapForce.Add(gid);
@@ -2805,6 +2833,7 @@ namespace LiquidGlassAddin
                         var inf = ReadInfo(pic);
                         if (inf == null) continue;
                         inf.BgN = CountBelow(slide, ZOf(pic), inf.TargetId);
+                        inf.BgSig = BackdropSig(slide, ZOf(pic), inf.TargetId);
                         inf.ZGlass = ZOf(pic);
                         dynamic tgt = inf.TargetId != 0 ? FindShapeById(slide, inf.TargetId) : null;
                         inf.ZTarget = tgt != null ? ZOf(tgt) : 0;
@@ -2816,6 +2845,35 @@ namespace LiquidGlassAddin
             }
 
             Log("  [t] insert " + __sw.ElapsedMilliseconds + "ms");
+        }
+
+        /// <summary>
+        /// 背景签名：玻璃下面那些形状的 id + 位置尺寸的哈希。
+        /// 只数个数是不够的 —— 挪动/缩放背景图、挪动装饰形状时个数不变，
+        /// 但折进去的画面已经完全变了，必须重截（用户："移动背景时玻璃的底不变"）。
+        /// </summary>
+        private static long BackdropSig(dynamic slide, int glassZ, int ownTargetId)
+        {
+            long h = 17;
+            try
+            {
+                dynamic shapes = slide.Shapes;
+                int z = Math.Min(glassZ - 1, (int)shapes.Count);
+                for (int i = 1; i <= z; i++)
+                {
+                    dynamic s = shapes[i];
+                    if (IsGlass(s)) continue;
+                    int id = 0; try { id = (int)s.Id; } catch { }
+                    if (ownTargetId != 0 && id == ownTargetId) continue;
+                    h = h * 31 + id;
+                    h = h * 31 + (long)Math.Round((double)s.Left * 4);
+                    h = h * 31 + (long)Math.Round((double)s.Top * 4);
+                    h = h * 31 + (long)Math.Round((double)s.Width * 4);
+                    h = h * 31 + (long)Math.Round((double)s.Height * 4);
+                }
+            }
+            catch { }
+            return h;
         }
 
         /// <summary>
@@ -3170,6 +3228,7 @@ namespace LiquidGlassAddin
             public int ZGlass;                      // 上次记录时玻璃自己的层级
             public int ZTarget;                     // 上次记录时目标形状的层级
             public string Png;                      // 这张玻璃的 PNG（含四边留白），拖动时用来做"跟着手走"的预览
+            public long BgSig;                      // 背景签名（下面那些形状的 id+位置尺寸），变了就重截
             public Dictionary<string, object> Fill;
         }
 
@@ -3200,6 +3259,7 @@ namespace LiquidGlassAddin
                 if (d.ContainsKey("zg")) info.ZGlass = (int)GlassParams.ToD(d["zg"], 0);
                 if (d.ContainsKey("zt")) info.ZTarget = (int)GlassParams.ToD(d["zt"], 0);
                 if (d.ContainsKey("png")) info.Png = Convert.ToString(d["png"]);
+                if (d.ContainsKey("bs")) info.BgSig = (long)GlassParams.ToD(d["bs"], 0);
                 var pad = d.ContainsKey("pad") ? d["pad"] as object[] : null;
                 if (pad != null && pad.Length >= 4)
                 {
@@ -3233,6 +3293,7 @@ namespace LiquidGlassAddin
                 {"zg", info.ZGlass},
                 {"zt", info.ZTarget},
                 {"png", info.Png ?? ""},
+                {"bs", info.BgSig},
                 {"fill", info.Fill}
             };
             shape.Tags.Add("LG_Kind", "glass");

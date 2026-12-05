@@ -68,6 +68,7 @@ namespace pptest
                 if (Array.IndexOf(args, "sel") >= 0) return SelTest(app);
                 if (Array.IndexOf(args, "life") >= 0) return LifeTest(app);
                 if (Array.IndexOf(args, "drag") >= 0) return DragTest(app);
+                if (Array.IndexOf(args, "bgmove") >= 0) return BgMoveTest(app);
                 if (Array.IndexOf(args, "matcheck") >= 0) return MatCheck(app);
                 if (Array.IndexOf(args, "flow2") >= 0) return Flow2(app);
 
@@ -1454,6 +1455,46 @@ namespace pptest
             Say("松手后: shape=" + Math.Round(sl2) + " glass=" + Math.Round(gl2) + " 差=" + Math.Round(gl2 + 7 - sl2, 1) + "pt");
             Shot(slide, "drag-after");
             return 0;
+        }
+
+        /* 挪动背景图：玻璃的底必须跟着变（以前只数"下面有几个形状"，个数不变就永远不重截） */
+        private static int BgMoveTest(dynamic app)
+        {
+            dynamic pres = app.Presentations.Add();
+            pres.PageSetup.SlideWidth = 960; pres.PageSetup.SlideHeight = 540;
+            dynamic slide = pres.Slides.Add(1, 12);
+            dynamic bg = slide.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540);
+            bg.Name = "BG";
+
+            var c = new LiquidGlassAddin.Connect();
+            dynamic a = slide.Shapes.AddShape(5, 240, 150, 380, 220);
+            a.Name = "A"; a.Fill.ForeColor.RGB = 0x1B2B6B; a.Line.Visible = 0;
+            a.TextFrame.TextRange.Text = "BG";
+            a.Select();
+            c.InsertWithApp(app);
+            PumpIdle(2200);
+
+            int gid = GlassIdAt(slide, 1);
+            string t0 = TagOf(slide, gid);
+            Say("① 应用后 glass=" + gid + " tag=" + Short(t0));
+
+            bg.Left = -260; bg.Top = -120;      // 把背景图挪走一大截
+            PumpIdle(4000);
+            string t1 = TagOf(slide, gid);
+            Say("② 挪背景后 tag 变了吗: " + (t1 != t0));
+            Say("   bs 字段: " + JsonField(t1, "bs"));
+
+            Shot(slide, "bgmove-after");
+            return 0;
+        }
+
+        private static string JsonField(string json, string key)
+        {
+            if (json == null) return "";
+            int k = json.IndexOf("\"" + key + "\":");
+            if (k < 0) return "";
+            int e = json.IndexOfAny(new[] { ',', '}' }, k + key.Length + 3);
+            return json.Substring(k, e - k);
         }
 
         private static int GlassIdAt(dynamic slide, int n)
