@@ -75,14 +75,14 @@
   const D = 340;
 
   /* 与插件里「标准玻璃」预设完全一致（k = pxPerPt/2 = 1，所以 pt 值就是 px 值）：
-     r36 corner4 bezel10 thickness44 ior1.52 blur0 edgeBend.78 disp.50 dispDepth.15
+     r36 corner4 bezel22 thickness54 ior1.52 blur0 edgeBend.55 disp.20 dispDepth.15
      tint.04 spec1.15 shadow.50 shadowY16(被 MarginPx*0.22 压到 3.08) inner.55 grain.12 light-55° */
   const PRESETS = {
     standard: {
       w: D, h: D, r: D / 2, shape: 1, corner: 4,
-      bezel: 10, thickness: 44, ior: 1.52, blur: 0,
-      edgeBend: 0.78, edgeAngle: 1.15, refract: 1.0, mag: 0.013,
-      dispersion: 0.50, dispDepth: 0.15, glowWidth: 3.2,
+      bezel: 22, thickness: 54, ior: 1.52, blur: 0,
+      edgeBend: 0.55, edgeAngle: 1.15, refract: 1.0, mag: 0.04,
+      dispersion: 0.20, dispDepth: 0.15, glowWidth: 3.2,
       grainAngle: 0, grainScale: 1.31, grain: 0.12,
       tint: 0.04, tintColor: [1, 1, 1], spec: 1.15,
       shadow: 0.50, shadowY: 3.08, inner: 0.55, opacity: 1,
@@ -99,7 +99,12 @@
       light: [-0.45, -0.89], rot: 0
     }
   };
-  const card = PRESETS[Q.get('preset') || 'standard'] || PRESETS.standard;
+  const card = Object.assign({}, PRESETS[Q.get('preset') || 'standard'] || PRESETS.standard);
+  /* 临时扫参用：?bezel=18&bend=1.2&thick=52&mag=0.03&angle=1.0 */
+  ['bezel', 'thickness', 'edgeBend', 'mag', 'edgeAngle', 'dispersion', 'dispDepth', 'spec', 'inner', 'blur'].forEach(function (k) {
+    const v = Q.get(k === 'edgeBend' ? 'bend' : (k === 'thickness' ? 'thick' : (k === 'edgeAngle' ? 'angle' : k)));
+    if (v !== null) card[k] = parseFloat(v);
+  });
 
   /* 缓动：kind = linear | in | out | inout，strength 0-1 控制"有多狠" */
   const EASE = Q.get('ease') || 'linear';
