@@ -179,7 +179,7 @@ namespace LiquidGlassAddin
     [Guid("9A1B7C42-7F3E-4C2B-9D61-3E8B2A57C104")]
     [ProgId("LiquidGlassAddin.Connect")]
     [ClassInterface(ClassInterfaceType.AutoDual)]
-    public class Connect : IDTExtensibility2, IRibbonExtensibility
+    public partial class Connect : IDTExtensibility2, IRibbonExtensibility
     {
         private static readonly string LogPath = Path.Combine(Path.GetTempPath(), "lg_addin.log");
         private static dynamic _app;
@@ -237,12 +237,6 @@ namespace LiquidGlassAddin
       <button id=""LGRemove"" label=""移除"" size=""large"" imageMso=""Delete""
               onAction=""OnRemove"" screentip=""移除玻璃""
               supertip=""删掉玻璃并恢复形状原来的填充与线条。""/>
-      <button id=""LGZUp"" label=""上移一层"" size=""large"" imageMso=""BringForward""
-              onAction=""OnZUp"" screentip=""玻璃和它的形状一起上移一层""
-              supertip=""透明形状压在最上面，点玻璃点到的其实是它，所以系统自带的上移/下移只挪形状。用这两个按钮，玻璃和形状会一起动。""/>
-      <button id=""LGZDown"" label=""下移一层"" size=""large"" imageMso=""SendBackward""
-              onAction=""OnZDown"" screentip=""玻璃和它的形状一起下移一层""
-              supertip=""玻璃和它的形状作为一对一起下移，层级关系保持不变。""/>
     </group>
     <group id=""LGGroupMat"" label=""预设材质"">
       <menu id=""LGMat"" label=""材质"" size=""large"" imageMso=""ShapeStylesGallery""
@@ -371,6 +365,12 @@ namespace LiquidGlassAddin
         <button id=""LGMinus_shadow"" label=""−"" onAction=""OnParamStep"" screentip=""投影浓度 减一档（Ctrl 一次 10 档）""/>
         <button id=""LGPlus_shadow"" label=""+"" onAction=""OnParamStep"" screentip=""投影浓度 加一档（Ctrl 一次 10 档）""/>
       </box>
+    </group>
+    <group id=""LGGroupAnim"" label=""动画"">
+      <button id=""LGRecAnim"" label=""录制动画"" size=""large"" imageMso=""AnimationCustom""
+              onAction=""OnRecordAnim"" screentip=""把这块玻璃的运动录成视频""
+              supertip=""逐帧重算折射再合成视频，贴在玻璃原来的位置。PowerPoint 自带动画只能挪一张静态图，折射会僵在原地，所以这里走视频。""/>
+      <button id=""LGAnimHelp"" label=""说明"" imageMso=""Help"" onAction=""OnAnimHelp""/>
     </group>
     <group id=""LGGroupHelp"" label=""帮助"">
       <button id=""LGHelp"" label=""使用说明"" imageMso=""Help"" onAction=""OnHelp""/>
@@ -763,6 +763,9 @@ namespace LiquidGlassAddin
                     dynamic sh0 = shapes[i];
                     try { idAt[i] = (int)sh0.Id; } catch { }
                     if (!IsGlass(sh0)) continue;
+                    // 隐藏的玻璃（录成视频后留下的原件）不参与跟随/重截：
+                    // 视频形状插进来会让"下面有几个形状"对不上，不排除它就会每拍重截一次，没完没了。
+                    try { if ((int)sh0.Visible == 0) continue; } catch { }
                     isGlassAt[i] = true;
                     var inf = ReadInfo(sh0);
                     if (inf != null) glassInfoAt[i] = inf;
@@ -3417,7 +3420,11 @@ namespace LiquidGlassAddin
                 for (int i = 1; i <= (int)shapes.Count; i++)
                 {
                     dynamic s = shapes[i];
-                    if (IsGlass(s)) list.Add(s);
+                    if (!IsGlass(s)) continue;
+                    // 被隐藏的玻璃（比如已经录成视频的那块）不再参与整页重做，
+                    // 否则 watch 会把它重新渲染成一张可见的图，"隐藏"就白做了。
+                    try { if ((int)s.Visible == 0) continue; } catch { }
+                    list.Add(s);
                 }
             }
             catch { }
@@ -3479,6 +3486,7 @@ namespace LiquidGlassAddin
                 {
                     dynamic s = shapes[i];
                     if (!IsGlass(s)) continue;
+                    try { if ((int)s.Visible == 0) continue; } catch { }
                     var info = ReadInfo(s);
                     if (info != null && info.TargetId == targetId) list.Add(s);
                 }
@@ -3853,6 +3861,29 @@ window.__lgRender=function(job){
   img.onerror=function(){window.__LG_ERR__='背景解码失败';};
   img.src=job.bg;
 };
+/* ---- 动画录制：背景只设一次，之后每帧只换卡片参数，直接吐 JPEG ---- */
+window.__LG_SEQ_READY__=false;window.__LG_SEQ_ERR__='';
+window.__lgSeq=function(bgUrl,w,h){
+  window.__LG_SEQ_READY__=false;window.__LG_SEQ_ERR__='';
+  var img=new Image();
+  img.onload=function(){
+    try{
+      var c=document.getElementById('gl');
+      var lg=window.__lg;
+      if(!lg){lg=window.__lg=new LiquidGlass(c);}
+      lg.configure(w,h);
+      lg.setBackground({type:'image',el:img});
+      window.__LG_SEQ_READY__=true;
+    }catch(e){window.__LG_SEQ_ERR__=String((e&&(e.stack||e.message))||e);}
+  };
+  img.onerror=function(){window.__LG_SEQ_ERR__='背景解码失败';};
+  img.src=bgUrl;
+};
+window.__lgFrame=function(card){
+  var lg=window.__lg;
+  lg.setCards([card]);lg.render(0);
+  return lg.canvas.toDataURL('image/jpeg',window.__LG_Q__||0.92);
+};
 </script></body></html>");
             _page = sb.ToString();
             return _page;
@@ -4006,7 +4037,7 @@ window.__lgRender=function(job){
     }
 
     /* ---------------- 常驻浏览器：一个页面反复渲染 ---------------- */
-    internal static class Browser
+    internal static partial class Browser
     {
         internal class Job
         {

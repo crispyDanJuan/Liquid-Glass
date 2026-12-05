@@ -69,6 +69,7 @@ namespace pptest
                 if (Array.IndexOf(args, "life") >= 0) return LifeTest(app);
                 if (Array.IndexOf(args, "drag") >= 0) return DragTest(app);
                 if (Array.IndexOf(args, "bgmove") >= 0) return BgMoveTest(app);
+                if (Array.IndexOf(args, "anim") >= 0) return AnimTest(app);
                 if (Array.IndexOf(args, "matcheck") >= 0) return MatCheck(app);
                 if (Array.IndexOf(args, "flow2") >= 0) return Flow2(app);
 
@@ -1044,6 +1045,71 @@ namespace pptest
         }
 
         /* 叠放：上面那块玻璃应该把下面那块折进去，而不是直接透视到背景 */
+
+        /* 动画录制：应用玻璃 → 录制一段右移+旋转 → 检查视频形状与文件 */
+        private static int AnimTest(dynamic app)
+        {
+            var c = new LiquidGlassAddin.Connect();
+            dynamic pres = app.Presentations.Add();
+            pres.PageSetup.SlideWidth = 960; pres.PageSetup.SlideHeight = 540;
+            dynamic slide = pres.Slides.Add(1, 12);
+            slide.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540).Name = "BG";
+
+            dynamic card = slide.Shapes.AddShape(5, 200, 140, 420, 240);
+            card.Name = "Card";
+            card.Fill.ForeColor.RGB = 0x1B2B6B; card.Line.Visible = 0;
+            card.TextFrame.TextRange.Text = "Liquid Glass";
+            card.TextFrame.TextRange.Font.Size = 28;
+            card.TextFrame.TextRange.Font.Color.RGB = 0xFFFFFF;
+            card.Select();
+
+            c.InsertWithApp(app);
+            PumpIdle(1600);
+
+            dynamic g = FindGlass(slide);
+            if (g == null) { Say("!! 没有玻璃"); return 2; }
+            Say("玻璃 id=" + (int)g.Id + "  形状总数=" + (int)slide.Shapes.Count);
+            SelectById(slide, (int)g.Id);
+            PumpIdle(300);
+
+            Say("== 录制：右移 40% / 旋转 12° / 2.0 秒 / 缓入缓出 ==");
+            var sw = Stopwatch.StartNew();
+            string r = c.RecordAnimWithApp(app, "right", 40, 12, 2.0, "inout", true);
+            Say("   " + sw.ElapsedMilliseconds + "ms  " + r);
+
+            Say("== 录制后形状表 ==");
+            int videos = 0;
+            for (int i = 1; i <= (int)slide.Shapes.Count; i++)
+            {
+                dynamic s2 = slide.Shapes[i];
+                string extra = "";
+                try
+                {
+                    if ((int)s2.Type == 16)
+                    {
+                        videos++;
+                        extra = " [媒体] " + ((double)s2.Width).ToString("0.0") + "x" + ((double)s2.Height).ToString("0.0")
+                              + " @" + ((double)s2.Left).ToString("0.0") + "," + ((double)s2.Top).ToString("0.0");
+                    }
+                }
+                catch { }
+                Say("   z=" + i + " " + s2.Name + " id=" + s2.Id + " vis=" + s2.Visible + extra);
+            }
+            Say("   媒体形状数=" + videos + "（期望 1）");
+
+            Shot(slide, "anim-1");
+            Say("截图 out\\pane\\anim-1.png");
+
+            // 等 watch 跑几拍：原玻璃必须仍然隐藏（否则它会被重渲染成可见的图）
+            Say("== 等 5 秒，看隐藏状态会不会被 watch 撤销 ==");
+            PumpIdle(5000);
+            dynamic g2 = FindGlass(slide);
+            Say("   原玻璃 vis=" + (g2 == null ? "(已删)" : g2.Visible.ToString()) + "（期望 0）");
+            Say("   形状总数=" + (int)slide.Shapes.Count);
+            bool hiddenOk = g2 == null || (int)g2.Visible == 0;
+            return (videos == 1 && hiddenOk) ? 0 : 3;
+        }
+
         private static int StackTest(dynamic app)
         {
             dynamic pres = app.Presentations.Add();

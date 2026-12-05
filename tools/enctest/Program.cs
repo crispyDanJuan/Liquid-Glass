@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
+using LiquidGlass.Media;
 
 namespace enctest
 {
@@ -10,6 +11,14 @@ namespace enctest
     {
         private static int Main(string[] args)
         {
+            if (args.Length >= 3 && args[0] == "thr")
+            {
+                int rc = 9;
+                var th = new System.Threading.Thread(delegate () { rc = FromDir(args[1], args[2], 30); });
+                th.SetApartmentState(System.Threading.ApartmentState.MTA);
+                th.Start(); th.Join();
+                return rc;
+            }
             if (args.Length >= 3 && args[0] == "dir") return FromDir(args[1], args[2], args.Length > 3 ? int.Parse(args[3]) : 30);
 
             string outPath = args.Length > 0 ? args[0] : Path.Combine(Path.GetTempPath(), "lg_enctest.mp4");

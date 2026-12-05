@@ -1,8 +1,9 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
 
-namespace enctest
+namespace LiquidGlass.Media
 {
     /* 极简 Media Foundation SinkWriter 封装：RGB32 输入 → H.264 MP4。
        只依赖系统自带的 mfplat / mfreadwrite，不装 ffmpeg。 */
@@ -36,6 +37,22 @@ namespace enctest
         public static Guid MFMediaType_Video = new Guid("73646976-0000-0010-8000-00AA00389B71");
         public static Guid MFVideoFormat_H264 = new Guid("34363248-0000-0010-8000-00AA00389B71");
         public static Guid MFVideoFormat_RGB32 = new Guid("00000016-0000-0010-8000-00AA00389B71");
+
+        private static readonly object StartupGate = new object();
+        private static bool _ready;
+
+        /// <summary>MFStartup 是进程级的，只做一次；不做 MFShutdown（别把别人的解码器关掉）。</summary>
+        internal const int MF_E_SHUTDOWN = unchecked((int)0xC00D3E85);
+
+        internal static void EnsureStartup(bool force = false)
+        {
+            lock (StartupGate)
+            {
+                if (_ready && !force) return;
+                Check(MFStartup(MF_VERSION, 0), "MFStartup");
+                _ready = true;
+            }
+        }
 
         public static long Pack2(int a, int b) { return ((long)a << 32) | (uint)b; }
 
@@ -124,7 +141,20 @@ namespace enctest
             _durationPerFrame = 10000000L / fps;   // 100ns 单位
             try { File.Delete(path); } catch { }
 
-            Mf.Check(Mf.MFCreateSinkWriterFromURL(path, IntPtr.Zero, IntPtr.Zero, out _writer), "MFCreateSinkWriterFromURL");
+            /* PowerPoint 自己也用 Media Foundation，而且会主动 MFShutdown。
+               平台被它关掉时这里会返回 MF_E_SHUTDOWN（0xC00D3E85），
+               所以每次创建都重新 MFStartup 一次，失败再重试几拍。 */
+            int hr = 0;
+            for (int attempt = 0; attempt < 5; attempt++)
+            {
+                Mf.EnsureStartup(true);
+                hr = Mf.MFCreateSinkWriterFromURL(path, IntPtr.Zero, IntPtr.Zero, out _writer);
+                if (hr >= 0) break;
+                _writer = null;
+                if (hr != Mf.MF_E_SHUTDOWN) break;
+                Thread.Sleep(80);
+            }
+            Mf.Check(hr, "MFCreateSinkWriterFromURL");
 
             // 输出类型：H.264
             IMFMediaType outType;

@@ -73,6 +73,12 @@ for gid,glabel,params in groups:
         out.extend(param(k,l,t,'      '))
     out.append('    </group>')
 
+out.append('''    <group id="LGGroupAnim" label="动画">
+      <button id="LGRecAnim" label="录制动画" size="large" imageMso="AnimationCustom"
+              onAction="OnRecordAnim" screentip="把这块玻璃的运动录成视频"
+              supertip="逐帧重算折射再合成视频，贴在玻璃原来的位置。PowerPoint 自带动画只能挪一张静态图，折射会僵在原地，所以这里走视频。"/>
+      <button id="LGAnimHelp" label="说明" imageMso="Help" onAction="OnAnimHelp"/>
+    </group>''')
 out.append('''    <group id="LGGroupHelp" label="帮助">
       <button id="LGHelp" label="使用说明" imageMso="Help" onAction="OnHelp"/>
       <button id="LGFolder" label="打开目录" imageMso="Folder" onAction="OnOpenFolder"/>
