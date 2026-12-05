@@ -424,6 +424,7 @@ namespace LiquidGlassAddin
         private static DateTime _fastStart = DateTime.MinValue;           // 快档启动时刻（兜底：最多跑 8 秒）
         private static bool _dragLeadIsGlass;                              // 这次拖的是玻璃本身还是上面的形状
         private static int _fastMoves, _fastErrLog;
+        private static bool _testHold;                                     // 测试用：假装鼠标一直按着
         private static System.Windows.Forms.Timer _mouseWatch;            // 20ms 只看鼠标键状态，按下就开快档
         private static bool _wasDown;
         private static readonly List<FastPair> _fastPairs = new List<FastPair>();
@@ -432,6 +433,8 @@ namespace LiquidGlassAddin
         {
             public dynamic Pic, Target;
             public double L, T, R, B;      // 图片比卡片多出来的四边留白（点）
+            public string CardPng;         // 卡片区域（去掉留白）的 PNG，拖动时当形状的临时填充
+            public bool Previewing;        // 这次拖动是否已经把形状换成了图片填充
         }
 
         [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int vKey);
@@ -482,6 +485,7 @@ namespace LiquidGlassAddin
             _wasDown = down;
             if (!down)
             {
+                EndDragPreview();
                 // 松手：快档把图片挪过了，Tag 里还是旧位置 —— 不补的话下一拍会判成"玻璃动了"，
                 // 反过来把形状拽回去。这里按形状（拖动的主导方）把记录对齐。
                 foreach (var fp in _fastPairs)
@@ -503,6 +507,7 @@ namespace LiquidGlassAddin
                 dynamic slide = CurrentSlide();
                 if (slide == null) return;
                 BuildFastPairs(slide);
+                BeginDragPreview();
                 if (_fastPairs.Count > 0 && _fast != null && !_fast.Enabled)
                 {
                     _fastQuiet = DateTime.UtcNow; _fastStart = DateTime.UtcNow;
@@ -518,6 +523,12 @@ namespace LiquidGlassAddin
         private static void OnFastTick(object sender, EventArgs e)
         {
             if (_fastPairs.Count == 0) { try { _fast.Stop(); } catch { } return; }
+            if (!LeftDown() && !_testHold)
+            {
+                EndDragPreview();
+                try { _fast.Stop(); } catch { }
+                return;
+            }
             // 兜底：万一某个配对一直"追不上"（图片被锁、跨页…），别让 25ms 的循环一直占着 UI 线程
             if ((DateTime.UtcNow - _fastStart).TotalSeconds > 8) { try { _fast.Stop(); } catch { } _fastPairs.Clear(); return; }
             bool moved = false;
@@ -578,10 +589,107 @@ namespace LiquidGlassAddin
                     if (!ids.Contains(info.TargetId)) continue;      // 拖的是玻璃本身就不用跟，PowerPoint 自己会动
                     dynamic t = FindShapeById(slide, info.TargetId);
                     if (t == null) continue;
-                    _fastPairs.Add(new FastPair { Pic = g, Target = t, L = info.PadL, T = info.PadT, R = info.PadR, B = info.PadB });
+                    _fastPairs.Add(new FastPair
+                    {
+                        Pic = g, Target = t,
+                        L = info.PadL, T = info.PadT, R = info.PadR, B = info.PadB,
+                        CardPng = anyGlass ? null : MakeCardPreview(info)
+                    });
                 }
             }
             catch { }
+        }
+
+        /// <summary>
+        /// 把玻璃 PNG 裁成"卡片本身"（去掉投影留白），存成一张临时图。
+        /// 拖动时用它当形状的图片填充 —— 见 BeginDragPreview 的说明。
+        /// </summary>
+        private static string MakeCardPreview(GlassInfo info)
+        {
+            try
+            {
+                if (info == null || string.IsNullOrEmpty(info.Png) || !File.Exists(info.Png)) return null;
+                using (var bmp = new Bitmap(info.Png))
+                {
+                    double wPt = info.Width + info.PadL + info.PadR;
+                    double hPt = info.Height + info.PadT + info.PadB;
+                    if (wPt < 1 || hPt < 1) return null;
+                    double kx = bmp.Width / wPt, ky = bmp.Height / hPt;
+                    int x0 = (int)Math.Round(info.PadL * kx);
+                    int y0 = (int)Math.Round(info.PadT * ky);
+                    int w = (int)Math.Round(info.Width * kx);
+                    int h = (int)Math.Round(info.Height * ky);
+                    if (x0 < 0) { w += x0; x0 = 0; }
+                    if (y0 < 0) { h += y0; y0 = 0; }
+                    if (w < 4 || h < 4) return null;
+                    if (x0 + w > bmp.Width) w = bmp.Width - x0;
+                    if (y0 + h > bmp.Height) h = bmp.Height - y0;
+                    string dst = Path.Combine(WorkDir, "drag_" + Guid.NewGuid().ToString("N") + ".png");
+                    using (var crop = bmp.Clone(new Rectangle(x0, y0, w, h), PixelFormat.Format32bppArgb))
+                        crop.Save(dst, ImageFormat.Png);
+                    return dst;
+                }
+            }
+            catch (Exception ex) { Log("card preview " + ex.Message); return null; }
+        }
+
+        /// <summary>
+        /// 拖动开始时：把形状换成"玻璃图片填充"，同时把真正的玻璃图片藏起来。
+        ///
+        /// 为什么非得这么绕：PowerPoint 拖动形状时走的是自己的模态循环，
+        /// 这期间读 Shape.Left 拿到的是**拖动前**的值、改别的形状也不生效
+        /// （实测日志里每拍都是 0 moves）。所以轮询根本追不上。
+        /// 换成填充之后，玻璃就长在形状身上了 —— 拖形状 = 拖玻璃，天然跟手。
+        /// 松手后再把填充还原、把玻璃图片摆到新位置并重渲染。
+        /// </summary>
+        private static void BeginDragPreview()
+        {
+            foreach (var p in _fastPairs)
+            {
+                if (p.CardPng == null || p.Previewing) continue;
+                try
+                {
+                    p.Target.Fill.Visible = -1;
+                    p.Target.Fill.UserPicture(p.CardPng);
+                    p.Target.Fill.Transparency = 0;
+                    p.Target.Line.Visible = 0;
+                    p.Pic.Visible = 0;
+                    p.Previewing = true;
+                }
+                catch (Exception ex) { Log("drag preview " + ex.Message); }
+            }
+        }
+
+        private static void EndDragPreview()
+        {
+            dynamic slide = null;
+            try { slide = CurrentSlide(); } catch { }
+
+            foreach (var p in _fastPairs)
+            {
+                if (!p.Previewing) continue;
+                p.Previewing = false;
+                try { ApplyTargetLook(p.Target); } catch { }     // 还原成"透明但点得到"
+                try
+                {
+                    // 先按形状的新位置摆好，再显示 —— 否则会闪一下拖动前的位置
+                    double l = (double)p.Target.Left, t = (double)p.Target.Top;
+                    double w = (double)p.Target.Width, h = (double)p.Target.Height;
+                    p.Pic.Left = (float)(l - p.L); p.Pic.Top = (float)(t - p.T);
+                    p.Pic.Width = (float)(w + p.L + p.R); p.Pic.Height = (float)(h + p.T + p.B);
+                    var inf = ReadInfo(p.Pic);
+                    if (inf != null)
+                    {
+                        inf.Left = l; inf.Top = t; inf.Width = w; inf.Height = h;
+                        WriteInfo(p.Pic, inf);
+                    }
+                    if (slide != null) MarkDirty(slide, p.Pic);
+                }
+                catch { }
+                try { p.Pic.Visible = -1; } catch { }
+                try { File.Delete(p.CardPng); } catch { }
+                p.CardPng = null;
+            }
         }
 
         private static int _selTick;
@@ -2285,6 +2393,7 @@ namespace LiquidGlassAddin
 
                     dynamic pic = slide.Shapes.AddPicture(j.Png, 0, -1, l, t, w, h);
                     pic.Name = "LiquidGlass";
+                    j.Info.Png = j.Png;
                     try { WriteInfo(pic, j.Info); } catch (Exception ex) { Log("live tag " + ex.Message); }
 
                     try
@@ -2299,8 +2408,6 @@ namespace LiquidGlassAddin
                     n++;
                 }
                 catch (Exception ex) { Log("live swap " + ex.Message); }
-
-                try { File.Delete(j.Png); } catch { }
             }
             return n > 0 ? ("已更新 " + n + " 块玻璃") : null;
         }
@@ -2660,6 +2767,7 @@ namespace LiquidGlassAddin
                     {"pad", new double[] {
                         c.Left - leftPt, c.Top - topPt,
                         (leftPt + wPt) - (c.Left + c.Width), (topPt + hPt) - (c.Top + c.Height) }},
+                    {"png", piece},
                     {"fill", fillState}
                 };
                 pic.Tags.Add("LG_Kind", "glass");
@@ -2829,6 +2937,9 @@ namespace LiquidGlassAddin
             try { hasText = (int)shape.HasTextFrame != 0 && (int)shape.TextFrame.HasText != 0; } catch { }
             if (hasText)
             {
+                // 先把填充类型改回纯色（拖动预览会临时换成图片填充，不清掉的话
+                // 那张图会一直嵌在文件里，pptx 越存越大）
+                try { shape.Fill.Solid(); shape.Fill.ForeColor.RGB = 0xFFFFFF; shape.Fill.Transparency = 1; } catch { }
                 try { shape.Fill.Visible = 0; } catch { }
                 try { shape.Line.Visible = 0; } catch { }
                 return;
@@ -3058,6 +3169,7 @@ namespace LiquidGlassAddin
             public int ZOff = -1;                   // 玻璃相对目标形状的层级差（-1 = 紧贴形状下面一层）
             public int ZGlass;                      // 上次记录时玻璃自己的层级
             public int ZTarget;                     // 上次记录时目标形状的层级
+            public string Png;                      // 这张玻璃的 PNG（含四边留白），拖动时用来做"跟着手走"的预览
             public Dictionary<string, object> Fill;
         }
 
@@ -3087,6 +3199,7 @@ namespace LiquidGlassAddin
                 if (d.ContainsKey("zo")) info.ZOff = (int)GlassParams.ToD(d["zo"], -1);
                 if (d.ContainsKey("zg")) info.ZGlass = (int)GlassParams.ToD(d["zg"], 0);
                 if (d.ContainsKey("zt")) info.ZTarget = (int)GlassParams.ToD(d["zt"], 0);
+                if (d.ContainsKey("png")) info.Png = Convert.ToString(d["png"]);
                 var pad = d.ContainsKey("pad") ? d["pad"] as object[] : null;
                 if (pad != null && pad.Length >= 4)
                 {
@@ -3119,6 +3232,7 @@ namespace LiquidGlassAddin
                 {"zo", info.ZOff},
                 {"zg", info.ZGlass},
                 {"zt", info.ZTarget},
+                {"png", info.Png ?? ""},
                 {"fill", info.Fill}
             };
             shape.Tags.Add("LG_Kind", "glass");
@@ -3495,10 +3609,22 @@ namespace LiquidGlassAddin
             _app = app;
             dynamic slide = CurrentSlide();
             if (slide == null) return "没有幻灯片";
+            _testHold = true;
             BuildFastPairs(slide);
-            if (_fastPairs.Count == 0) return "没有可跟随的玻璃";
+            if (_fastPairs.Count == 0) { _testHold = false; return "没有可跟随的玻璃"; }
+            BeginDragPreview();
             if (_fast != null && !_fast.Enabled) { _fastQuiet = DateTime.UtcNow; _fastStart = DateTime.UtcNow; _fast.Start(); }
-            return "快档已开，配对数=" + _fastPairs.Count;
+            return "快档已开，配对数=" + _fastPairs.Count + " 预览=" + (_fastPairs[0].Previewing ? "是" : "否");
+        }
+
+        /// <summary>测试用：等价于松开鼠标。</summary>
+        public void StopFastWithApp(object app)
+        {
+            _app = app;
+            _testHold = false;
+            EndDragPreview();
+            try { if (_fast != null) _fast.Stop(); } catch { }
+            _fastPairs.Clear();
         }
 
         /// <summary>测试用：等价于点功能区的「上移一层 / 下移一层」。</summary>

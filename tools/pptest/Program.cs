@@ -1106,6 +1106,17 @@ namespace pptest
             return 0;
         }
 
+        private static string FillTypeOf(dynamic slide, string name)
+        {
+            for (int i = 1; i <= (int)slide.Shapes.Count; i++)
+            {
+                dynamic sh = slide.Shapes[i];
+                if (Convert.ToString(sh.Name) != name) continue;
+                try { return Convert.ToString(sh.Fill.Type); } catch { return "?"; }
+            }
+            return "无";
+        }
+
         private static void DumpAll(dynamic slide, string tag)
         {
             Say(tag + " 形状数=" + slide.Shapes.Count);
@@ -1432,6 +1443,9 @@ namespace pptest
                 if (i % 6 == 0) Say("   step " + i + " shape=" + Math.Round(sl) + " glass=" + Math.Round(gl) + " lag=" + Math.Round(lag, 1));
             }
             Say("拖动中最大偏差 = " + Math.Round(maxLag, 1) + "pt（期望 < 8）");
+            c.StopFastWithApp(app);
+            PumpIdle(1200);
+            Say("  松手后 shape 填充类型=" + FillTypeOf(slide, "A") + " 玻璃可见=" + VisOf(slide, GlassIdAt(slide, 1)));
 
             PumpIdle(3000);
             gid = GlassIdAt(slide, 1);
