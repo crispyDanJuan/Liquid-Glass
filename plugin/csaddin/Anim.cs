@@ -84,8 +84,20 @@ namespace LiquidGlassAddin
             dynamic glass = FirstSelectedGlass();
             if (glass == null)
             {
-                Msg("先选中一块液态玻璃（或它下面的形状），再点「录制动画」。");
-                return;
+                // 选区里没有玻璃：自动重渲染是"删旧图插新图"，换图那一瞬间选区会被清掉。
+                // 本页只有一块玻璃就直接用它，省得用户为了点个按钮还得重新点一次。
+                var all = GlassShapes(slide, false);
+                if (all.Count == 1) { glass = all[0]; Log("record: 无选区 → 用本页唯一那块玻璃"); }
+                else if (all.Count > 1)
+                {
+                    Msg("本页有 " + all.Count + " 块玻璃。先选中要录的那一块，再点「录制动画」。");
+                    return;
+                }
+                else
+                {
+                    Msg("先选中一块液态玻璃（或它下面的形状），再点「录制动画」。");
+                    return;
+                }
             }
             var info = ReadInfo(glass);
             if (info == null) { Msg("这块玻璃的数据不完整，先点「更新」重做一次。"); return; }

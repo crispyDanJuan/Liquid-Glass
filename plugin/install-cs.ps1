@@ -132,7 +132,7 @@ foreach ($sub in @("studio", "render")) {
     if (Test-Path $to) { Remove-Item $to -Recurse -Force }
     Copy-Item $from $to -Recurse -Force
 }
-Get-ChildItem (Join-Path $dst "render") -Filter "_job_*.html" -ErrorAction SilentlyContinue | Remove-Item -Force
+Get-ChildItem (Join-Path $dst "render") -Filter "_job_*.html" -ErrorAction SilentlyContinue | ForEach-Object { try { [IO.File]::Delete($_.FullName) } catch {} }
 Ok ("   " + $dst)
 
 # ---------------------------------------------------------------- 注册 COM

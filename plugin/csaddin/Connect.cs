@@ -1176,16 +1176,23 @@ namespace LiquidGlassAddin
             if (ids.Count == 0) return;
 
             string cache = BgCachePath(slide);
-            if (!File.Exists(cache)) return;
+            if (!File.Exists(cache))
+            {
+                // 没有背景缓存就不能"原地重渲染"。以前这里直接 return，
+                // 但 _dirty 已经清空了 —— 于是这一下改动永远丢了，玻璃就一直显示旧底。
+                // 现在改成排一次"重截背景 + 重做"，让 Rebuild 把缓存补上。
+                NeedRecapture(ids, "无背景缓存");
+                return;
+            }
 
             int pxW, pxH;
             double pxPerPt = PixelScale(sw, sh, out pxW, out pxH);
             try
             {
                 using (var chk = new Bitmap(cache))
-                    if (chk.Width != pxW || chk.Height != pxH) return;
+                    if (chk.Width != pxW || chk.Height != pxH) { NeedRecapture(ids, "缓存尺寸不符"); return; }
             }
-            catch { return; }
+            catch { NeedRecapture(ids, "缓存读不出来"); return; }
 
             var jobs = new List<AutoJob>();
             foreach (var id in ids)
@@ -1243,6 +1250,14 @@ namespace LiquidGlassAddin
                     _autoBusy = false;
                 }
             });
+        }
+
+        /// <summary>这批玻璃没法"原地重渲染"时，排进重截队列，交给 CheckBackdropStack 走完整的 Rebuild。</summary>
+        private static void NeedRecapture(List<int> ids, string why)
+        {
+            foreach (int id in ids)
+                if (id != 0 && !_recapForce.Contains(id)) _recapForce.Add(id);
+            if (ids.Count > 0) Log("auto: " + why + " → 排队重截 x" + ids.Count);
         }
 
         /// <summary>裁背景 + 渲染，返回 PNG 路径（纯后台，不碰 COM）。</summary>
@@ -1319,6 +1334,10 @@ namespace LiquidGlassAddin
                     try { File.Delete(j.PngPath); } catch { }
                     continue;
                 }
+                // 换图 = 删旧图 + 插新图，选区会跟着旧图一起消失。
+                // 用户刚选中玻璃就去点「更新」/「录制」，正好撞上这一下，就会被判成"没选中"。
+                // 所以换完把新图重新选上，保持"选中状态"看起来没变。
+                bool wasSelected = IsShapeSelected(j.OldGlassId);
                 int oldZ = ZOf(old);                        // 记住用户摆好的层级，换图后要还回去
                 try { old.Delete(); } catch { }
 
@@ -1347,10 +1366,29 @@ namespace LiquidGlassAddin
                     };
                     pic.Tags.Add("LG_Kind", "glass");
                     pic.Tags.Add("LG_Data", Json.Write(info));
+
+                    // 旧图原来是选中的 → 把新图选上，选区别凭空消失
+                    if (wasSelected) { try { pic.Select(); } catch { } }
                 }
                 catch (Exception ex) { Log("auto apply " + ex.Message); }
                 finally { try { File.Delete(j.PngPath); } catch { } }
             }
+        }
+
+        /// <summary>某个 id 的形状此刻是不是在选区里。</summary>
+        private static bool IsShapeSelected(int id)
+        {
+            try
+            {
+                dynamic sel = _app.ActiveWindow.Selection;
+                int t = (int)sel.Type;
+                if (t != 2 && t != 3) return false;
+                dynamic rng = sel.ShapeRange;
+                for (int i = 1; i <= (int)rng.Count; i++)
+                    if ((int)rng[i].Id == id) return true;
+            }
+            catch { }
+            return false;
         }
 
         private static bool Moved(double l, double t, double w, double h, double L, double T, double W, double H)
@@ -1534,6 +1572,64 @@ namespace LiquidGlassAddin
 
         public void OnApply(object control) { SafeRun("应用玻璃", ApplyToSelection); }
         public void OnUpdate(object control) { SafeRun("更新玻璃", UpdateGlass); }
+
+        /// <summary>诊断用：把当前选区、玻璃识别结果吐成纯文本（也写一份到日志）。</summary>
+        public string Diag()
+        {
+            var sb = new System.Text.StringBuilder();
+            try
+            {
+                dynamic app = _app;
+                sb.AppendLine("app=" + (app != null));
+                if (app == null) return sb.ToString();
+
+                dynamic slide = CurrentSlide();
+                sb.AppendLine("slide=" + (slide != null));
+
+                dynamic sel = app.ActiveWindow.Selection;
+                int st = (int)sel.Type;
+                sb.AppendLine("sel.Type=" + st);
+                if (st == 2 || st == 3)
+                {
+                    dynamic rng = sel.ShapeRange;
+                    int cnt = (int)rng.Count;
+                    sb.AppendLine("sel.Count=" + cnt);
+                    for (int i = 1; i <= cnt; i++)
+                    {
+                        dynamic s = rng[i];
+                        sb.AppendLine("  sel[" + i + "] id=" + (int)s.Id +
+                                      " name=" + Convert.ToString(s.Name) +
+                                      " type=" + (int)s.Type +
+                                      " isGlass=" + IsGlass(s) +
+                                      " kind=[" + TagOf(s, "LG_Kind") + "]");
+                    }
+                }
+
+                if (slide != null)
+                {
+                    dynamic shapes = slide.Shapes;
+                    int n = (int)shapes.Count;
+                    sb.AppendLine("shapes=" + n);
+                    for (int i = 1; i <= n; i++)
+                    {
+                        dynamic s = shapes[i];
+                        if (!IsGlass(s)) continue;
+                        var info = ReadInfo(s);
+                        sb.AppendLine("  glass id=" + (int)s.Id +
+                                      " target=" + (info == null ? -1 : info.TargetId) +
+                                      " visible=" + (int)s.Visible);
+                    }
+                }
+            }
+            catch (Exception ex) { sb.AppendLine("ERR " + ex.Message); }
+            try { Log("DIAG\r\n" + sb); } catch { }
+            return sb.ToString();
+        }
+
+        private static string TagOf(dynamic shape, string key)
+        {
+            try { return Convert.ToString(shape.Tags[key]); } catch { return "<err>"; }
+        }
         public void OnZUp(object control) { SafeRun("上移一层", delegate { MovePairLayer(+1); }); }
         public void OnZDown(object control) { SafeRun("下移一层", delegate { MovePairLayer(-1); }); }
 
@@ -3048,15 +3144,37 @@ namespace LiquidGlassAddin
         /* ---------------- 更新 ---------------- */
         private void UpdateGlass()
         {
+            string r = UpdateGlassCore();
+            if (r != null) Msg(r);
+        }
+
+        /// <summary>测试用入口：不弹框，直接把结果当字符串返回。</summary>
+        public string UpdateForTest()
+        {
+            try { return UpdateGlassCore() ?? "OK"; }
+            catch (Exception ex) { return "ERR " + ex.Message; }
+        }
+
+        /// <summary>
+        /// 「更新」= 重截背景 + 按原参数重渲染。
+        /// 选区里有玻璃就只做它们；没有就做整页 —— 因为自动重渲染是"删旧图插新图"，
+        /// 换图那一瞬间选区会跟着没掉，用户紧接着点「更新」就会被判成"没选中"。
+        /// </summary>
+        private string UpdateGlassCore()
+        {
             dynamic slide = CurrentSlide();
-            if (slide == null) return;
+            if (slide == null) return "先打开一页幻灯片。";
+
             var glasses = GlassShapes(slide, true);
             if (glasses.Count == 0)
             {
-                Msg("没选中玻璃。先点一下玻璃图片，或直接点「应用玻璃」。");
-                return;
+                var all = GlassShapes(slide, false);
+                if (all.Count == 0) return "本页还没有玻璃。先选中形状，点「应用玻璃」。";
+                Log("update: 选区里没有玻璃 → 整页重做 x" + all.Count);
+                glasses = all;
             }
             Rebuild(slide, glasses, null);
+            return null;
         }
 
         /// <summary>按已存参数重渲染一批玻璃（overrideParams 为 null 时用各自的参数）。</summary>
@@ -3661,6 +3779,18 @@ namespace LiquidGlassAddin
             _app = app;
             ApplyToSelection();
         }
+
+        /// <summary>
+        /// 测试用：正常安装时 watch 由 OnConnection 启动；pptest 里直接 new 出来的实例没有 OnConnection，
+        /// 不显式启动的话"跟随/自动重渲染"根本不会跑，测出来全是假阴性。
+        /// </summary>
+        public void WatchWithApp(object app)
+        {
+            _app = app;
+            StartWatch();
+        }
+
+        public void StopWatchForTest() { StopWatch(); }
 
         public void UpdateWithApp(object app)
         {

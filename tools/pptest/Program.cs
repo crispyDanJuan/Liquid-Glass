@@ -68,6 +68,7 @@ namespace pptest
                 if (Array.IndexOf(args, "sel") >= 0) return SelTest(app);
                 if (Array.IndexOf(args, "life") >= 0) return LifeTest(app);
                 if (Array.IndexOf(args, "drag") >= 0) return DragTest(app);
+                if (Array.IndexOf(args, "selglass") >= 0) return SelGlassTest(app);
                 if (Array.IndexOf(args, "bgmove") >= 0) return BgMoveTest(app);
                 if (Array.IndexOf(args, "anim") >= 0) return AnimTest(app);
                 if (Array.IndexOf(args, "animui") >= 0) return AnimUi();
@@ -1554,6 +1555,117 @@ namespace pptest
             Say("松手后: shape=" + Math.Round(sl2) + " glass=" + Math.Round(gl2) + " 差=" + Math.Round(gl2 + 7 - sl2, 1) + "pt");
             Shot(slide, "drag-after");
             return 0;
+        }
+
+        /* 复现：选中玻璃本身后点「更新 / 录制」说"没选中玻璃"；以及直接拖玻璃时底不动 */
+        private static int SelGlassTest(dynamic app)
+        {
+            dynamic pres = app.Presentations.Add();
+            pres.PageSetup.SlideWidth = 960; pres.PageSetup.SlideHeight = 540;
+            dynamic slide = pres.Slides.Add(1, 12);
+            slide.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540).Name = "BG";
+
+            var c = new LiquidGlassAddin.Connect();
+            dynamic a = slide.Shapes.AddShape(5, 240, 150, 380, 220);
+            a.Name = "A"; a.Fill.ForeColor.RGB = 0x1B2B6B; a.Line.Visible = 0;
+            a.TextFrame.TextRange.Text = "SEL";
+            a.Select();
+            c.InsertWithApp(app);
+            c.WatchWithApp(app);            // 真实安装时 watch 由 OnConnection 起，测试里得手动起
+            PumpIdle(2500);
+
+            dynamic g = FindGlass(slide);
+            int gid0 = (int)g.Id;
+            Say("glass id=" + gid0 + " " + RectOf(g));
+            Say("tag rect=" + Field(Convert.ToString(g.Tags["LG_Data"]), "\"rect\""));
+            string h0 = PicHash(g, "h0");
+            string h0b = PicHash(g, "h0b");
+            Say("  哈希自检（同图导两次）: " + (h0 == h0b) + "  " + h0.Substring(0, 8));
+            if (h0 != h0b) { Say("  !! 导出不稳定，下面的哈希结论不可信"); h0 = h0b; }
+
+            Say("---- ① 选中玻璃后的诊断 ----");
+            g.Select();
+            PumpIdle(250);
+            Say(c.Diag());
+
+            Say("---- ② 拖目标形状（用户实际抓到的是它，玻璃在下面）+140,+80 ----");
+            double ax = (double)a.Left, ay = (double)a.Top;
+            a.Left = (float)(ax + 140); a.Top = (float)(ay + 80);
+            PumpIdle(7000);
+            dynamic g2 = FindGlass(slide);
+            if (g2 == null) { Say("!! 玻璃没了"); return 1; }
+            Say("  glass id " + gid0 + " -> " + (int)g2.Id + "   位置 " + RectOf(g2));
+            Say("  tag rect=" + Field(Convert.ToString(g2.Tags["LG_Data"]), "\"rect\""));
+            string h1 = PicHash(g2, "h1");
+            Say("  图片内容变了: " + (h1 != h0));
+            Say("  拖完选区: sel.Type=" + (int)app.ActiveWindow.Selection.Type);
+
+            Say("---- ③ 直接拖玻璃本身 +140,+80 ----");
+            double bx = (double)g2.Left, by = (double)g2.Top;
+            g2.Left = (float)(bx + 140); g2.Top = (float)(by + 80);
+            PumpIdle(7000);
+            dynamic g3 = FindGlass(slide);
+            if (g3 == null) { Say("!! 玻璃没了"); return 1; }
+            Say("  glass 位置 " + RectOf(g3) + "   目标形状 " + RectOf(a));
+            Say("  tag rect=" + Field(Convert.ToString(g3.Tags["LG_Data"]), "\"rect\""));
+            string h2 = PicHash(g3, "h2");
+            Say("  图片内容变了: " + (h2 != h1));
+            Say("  拖完选区: sel.Type=" + (int)app.ActiveWindow.Selection.Type);
+
+            Say("---- ④ 选中玻璃后再诊断 ----");
+            g3.Select();
+            PumpIdle(250);
+            Say(c.Diag());
+
+            Say("---- ⑤ 选中玻璃 → 走一次「更新」 ----");
+            g3.Select();
+            PumpIdle(200);
+            Say("  UpdateForTest: " + c.UpdateForTest());
+            PumpIdle(3000);
+            dynamic g4 = FindGlass(slide);
+            Say("  更新后 位置 " + (g4 == null ? "无" : RectOf(g4)));
+            Say("  更新后选区 sel.Type=" + (int)app.ActiveWindow.Selection.Type);
+
+            Say("---- ⑥ 什么都不选 → 再点「更新」 ----");
+            try { app.ActiveWindow.Selection.Unselect(); } catch { }
+            PumpIdle(200);
+            Say("  UpdateForTest(无选区): " + c.UpdateForTest());
+            PumpIdle(1500);
+
+            Say("---- ⑦ 背景缓存被删（换名另存后就是这样）→ 拖形状，看底会不会恢复 ----");
+            dynamic g5 = FindGlass(slide);
+            string h3 = PicHash(g5, "h3");
+            foreach (var f in Directory.GetFiles(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temp", "LiquidGlassWork"), "bgcache_*.jpg"))
+            { try { File.Delete(f); Say("  删掉缓存 " + Path.GetFileName(f)); } catch { } }
+            a.Left = (float)((double)a.Left - 90);
+            PumpIdle(9000);
+            dynamic g6 = FindGlass(slide);
+            Say("  拖后 glass " + (g6 == null ? "无" : RectOf(g6)) + "  目标 " + RectOf(a));
+            Say("  图片内容变了: " + (g6 != null && PicHash(g6, "h4") != h3));
+            Say("  缓存已重建: " + (Directory.GetFiles(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temp", "LiquidGlassWork"), "bgcache_*.jpg").Length > 0));
+
+            Shot(slide, "selglass-after");
+            return 0;
+        }
+
+        /// <summary>把形状导出成 PNG 算 md5：判断玻璃那张图到底有没有被重渲染。</summary>
+        private static string PicHash(dynamic shape, string tag)
+        {
+            try
+            {
+                string p = Path.Combine(_out, "hash_" + tag + ".png");
+                try { File.Delete(p); } catch { }
+                shape.Export(p, 2, 0, 0, 0);        // 2 = ppShapeFormatPNG
+                using (var md5 = System.Security.Cryptography.MD5.Create())
+                using (var fs = File.OpenRead(p))
+                {
+                    var b = md5.ComputeHash(fs);
+                    var sb = new System.Text.StringBuilder();
+                    foreach (var x in b) sb.Append(x.ToString("x2"));
+                    return sb.ToString();
+                }
+            }
+            catch (Exception ex) { Say("  PicHash 失败 " + ex.Message); return "ERR"; }
         }
 
         /* 挪动背景图：玻璃的底必须跟着变（以前只数"下面有几个形状"，个数不变就永远不重截） */
