@@ -430,6 +430,8 @@ namespace LiquidGlassAddin
         private static bool _testHold;                                     // 测试用：假装鼠标一直按着
         private static System.Windows.Forms.Timer _mouseWatch;            // 20ms 只看鼠标键状态，按下就开快档
         private static bool _wasDown;
+        private static bool _downArmed;                                    // 按下了、但还没判定成"拖动"
+        private static Point _downPt;                                      // 按下时的屏幕坐标
         private static readonly List<FastPair> _fastPairs = new List<FastPair>();
 
         private class FastPair
@@ -484,16 +486,36 @@ namespace LiquidGlassAddin
         private static void OnMouseWatch(object sender, EventArgs e)
         {
             bool down = LeftDown();
-            if (down == _wasDown) return;
-            _wasDown = down;
-            if (!down)
+            if (down && !_wasDown)
+            {
+                // 只记位置，先不做任何事。
+                // 点功能区按钮、点参数面板、点一下形状 —— 都会让左键"按下"，
+                // 以前这里立刻建配对 + BeginDragPreview，等于每次点击都把玻璃藏起来一次。
+                // 万一某次松手没被这一拍捕获，玻璃就永久停在隐藏状态：
+                // 页面上"没有玻璃"，而用户看到的是形状上那张图 —— 正是"选中了却说没选中"。
+                // 所以现在必须"按下 + 移动超过阈值"才算拖动。
+                _wasDown = true;
+                _downArmed = true;
+                _downPt = Cursor.Position;
+                return;
+            }
+            if (!down && _wasDown)
             {
                 // 松手：把玻璃图片摆到形状的新位置、写回 Tag、标记重渲染。
                 // 注意顺序：**先挪图片再写 Tag**。以前只写 Tag 不挪图，
                 // 下一拍就会判成"玻璃自己跑了"，反过来把形状拽回原位 —— 就是"松手框跳回去"。
+                _wasDown = false;
+                _downArmed = false;
                 EndDragPreview();
                 return;
             }
+            if (!down) return;
+
+            // 按着不放：真的移动了才当成拖动
+            if (!_downArmed) return;
+            Point p = Cursor.Position;
+            if (Math.Abs(p.X - _downPt.X) < 4 && Math.Abs(p.Y - _downPt.Y) < 4) return;
+            _downArmed = false;
             try
             {
                 dynamic slide = CurrentSlide();
@@ -662,10 +684,75 @@ namespace LiquidGlassAddin
                     p.Target.Fill.Transparency = 0;
                     p.Target.Line.Visible = 0;
                     p.Pic.Visible = 0;
+                    // 打个标记：这张玻璃是"被拖动预览临时藏起来"的。
+                    // 万一松手没被捕获，watch 靠它把玻璃自己恢复出来，
+                    // 也能让"选中了却说没选中"不再发生（认玻璃时不看这个标记的可见性）。
+                    try { p.Pic.Tags.Add("LG_Preview", "1"); } catch { }
                     p.Previewing = true;
                 }
                 catch (Exception ex) { Log("drag preview " + ex.Message); }
             }
+        }
+
+        /// <summary>把"因为拖动预览而藏起来"的玻璃全部恢复可见。每拍对账用，防止某次松手没收到就永久藏着。</summary>
+        private static void UnhideStuckPreview(dynamic slide)
+        {
+            if (slide == null) return;
+            try
+            {
+                dynamic shapes = slide.Shapes;
+                int n = (int)shapes.Count;
+                for (int i = 1; i <= n; i++)
+                {
+                    dynamic s = shapes[i];
+                    if (!IsGlass(s)) continue;
+
+                    string mark = "";
+                    try { mark = Convert.ToString(s.Tags["LG_Preview"]); } catch { }
+                    bool hidden = false;
+                    try { hidden = (int)s.Visible == 0; } catch { }
+                    if (!hidden)
+                    {
+                        if (mark == "1") { try { s.Tags.Delete("LG_Preview"); } catch { } }
+                        continue;
+                    }
+
+                    bool stuck = mark == "1";
+                    dynamic target = null;
+                    if (!stuck)
+                    {
+                        // 老版本留下的卡死状态：玻璃藏着，但它对应的形状还是"不透明填充"
+                        // （拖动预览临时贴上去的那张卡片图）。真正录成视频的玻璃，
+                        // 形状是"透明但点得到"，所以这个判据不会误伤录好的动画。
+                        var inf = ReadInfo(s);
+                        if (inf != null && inf.TargetId != 0)
+                        {
+                            target = FindShapeById(slide, inf.TargetId);
+                            if (target != null)
+                            {
+                                try
+                                {
+                                    if ((int)target.Fill.Visible != 0 && (double)target.Fill.Transparency < 0.9)
+                                        stuck = true;
+                                }
+                                catch { }
+                            }
+                        }
+                    }
+                    if (!stuck) continue;
+
+                    try { s.Visible = -1; } catch { }
+                    try { s.Tags.Delete("LG_Preview"); } catch { }
+                    if (target == null)
+                    {
+                        var inf2 = ReadInfo(s);
+                        if (inf2 != null && inf2.TargetId != 0) target = FindShapeById(slide, inf2.TargetId);
+                    }
+                    if (target != null) { try { ApplyTargetLook(target); } catch { } }
+                    Log("恢复被预览藏住的玻璃 " + (int)s.Id);
+                }
+            }
+            catch { }
         }
 
         private static void EndDragPreview()
@@ -702,7 +789,18 @@ namespace LiquidGlassAddin
                 }
                 catch { }
 
-                if (wasPreview) { try { p.Pic.Visible = -1; } catch { } }
+                // 不管 Previewing 有没有丢，只要带预览标记就恢复可见 —— 藏着的玻璃等于"不存在"
+                try
+                {
+                    string mark = "";
+                    try { mark = Convert.ToString(p.Pic.Tags["LG_Preview"]); } catch { }
+                    if (wasPreview || mark == "1")
+                    {
+                        p.Pic.Visible = -1;
+                        try { p.Pic.Tags.Delete("LG_Preview"); } catch { }
+                    }
+                }
+                catch { }
                 try { if (p.CardPng != null) File.Delete(p.CardPng); } catch { }
                 p.CardPng = null;
             }
@@ -757,17 +855,21 @@ namespace LiquidGlassAddin
                     {
                         if (_fast != null && !_fast.Enabled) { BuildFastPairs(slide); if (_fastPairs.Count > 0) _fast.Start(); }
                     }
-                    else if (_fast != null && _fast.Enabled)
+                    else
                     {
-                        // 松手了：先收尾（把玻璃摆好、恢复可见），再清配对。
-                        // 以前直接 Clear，万一 _mouseWatch 没收到松手（跨窗口/焦点丢了），
-                        // 玻璃就一直停在"隐藏"状态，看起来就是白块。
-                        EndDragPreview();
-                        _fast.Stop();
-                        _fastPairs.Clear();
+                        // 松手了：任何还挂着的配对都要收尾（把玻璃摆回去、恢复可见），
+                        // 然后才清空。以前只在 _fast 还在跑时才收尾，没起过快档的那些配对
+                        // 就一直留着 Previewing=true —— 玻璃永远藏着，页面上等于没有玻璃。
+                        if (_fastPairs.Count > 0) { EndDragPreview(); _fastPairs.Clear(); }
+                        if (_fast != null && _fast.Enabled) _fast.Stop();
                     }
                 }
                 catch { }
+
+                // 兜底对账：任何"因为预览而藏起来"的玻璃都恢复可见。
+                // 少了这一步，一次漏掉的松手就会让这块玻璃从"玻璃列表"里消失，
+                // 用户点「更新」「录制」就被提示"请选择一块液态玻璃"。
+                if (!mouseDown) UnhideStuckPreview(slide);
 
                 dynamic shapes = slide.Shapes;
                 int n = (int)shapes.Count;
@@ -3637,7 +3739,12 @@ namespace LiquidGlassAddin
                     if (!IsGlass(s)) continue;
                     // 被隐藏的玻璃（比如已经录成视频的那块）不再参与整页重做，
                     // 否则 watch 会把它重新渲染成一张可见的图，"隐藏"就白做了。
-                    try { if ((int)s.Visible == 0) continue; } catch { }
+                    // 但"被拖动预览临时藏起来"的要算 —— 那不是用户想隐藏，是没收尾。
+                    try
+                    {
+                        if ((int)s.Visible == 0 && Convert.ToString(s.Tags["LG_Preview"]) != "1") continue;
+                    }
+                    catch { }
                     list.Add(s);
                 }
             }
@@ -3700,7 +3807,12 @@ namespace LiquidGlassAddin
                 {
                     dynamic s = shapes[i];
                     if (!IsGlass(s)) continue;
-                    try { if ((int)s.Visible == 0) continue; } catch { }
+                    // 被预览临时藏起来的玻璃也要认，否则"选中形状 → 认它对应的玻璃"会认不到
+                    try
+                    {
+                        if ((int)s.Visible == 0 && Convert.ToString(s.Tags["LG_Preview"]) != "1") continue;
+                    }
+                    catch { }
                     var info = ReadInfo(s);
                     if (info != null && info.TargetId == targetId) list.Add(s);
                 }
@@ -3885,6 +3997,19 @@ namespace LiquidGlassAddin
         {
             _app = app;
             StartWatch();
+        }
+
+        /// <summary>测试用：录制动画此刻能不能认出玻璃（等价于 RecordAnimation 的解析逻辑，不弹框）。</summary>
+        public bool RecordGlassForTest()
+        {
+            try
+            {
+                dynamic slide = CurrentSlide();
+                if (slide == null) return false;
+                if (FirstSelectedGlass() != null) return true;
+                return GlassShapes(slide, false).Count >= 1;
+            }
+            catch { return false; }
         }
 
         public void StopWatchForTest() { StopWatch(); }

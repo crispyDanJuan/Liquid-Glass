@@ -71,6 +71,7 @@ namespace pptest
                 if (Array.IndexOf(args, "selglass") >= 0) return SelGlassTest(app);
                 if (Array.IndexOf(args, "updwhite") >= 0) return UpdWhiteTest(app);
                 if (Array.IndexOf(args, "ghostwhite") >= 0) return GhostWhiteTest(app);
+                if (Array.IndexOf(args, "stuck") >= 0) return StuckPreviewTest(app);
                 if (Array.IndexOf(args, "bgmove") >= 0) return BgMoveTest(app);
                 if (Array.IndexOf(args, "anim") >= 0) return AnimTest(app);
                 if (Array.IndexOf(args, "animui") >= 0) return AnimUi();
@@ -1583,6 +1584,51 @@ namespace pptest
             double gl2 = (double)slide.Shapes[IndexOf(slide, gid)].Left;
             Say("松手后: shape=" + Math.Round(sl2) + " glass=" + Math.Round(gl2) + " 差=" + Math.Round(gl2 + 7 - sl2, 1) + "pt");
             Shot(slide, "drag-after");
+            return 0;
+        }
+
+        /* 复现"玻璃被预览藏住 → 页面上等于没有玻璃 → 点更新/录制说没选中" */
+        private static int StuckPreviewTest(dynamic app)
+        {
+            dynamic pres = NewPres(app);
+            pres.PageSetup.SlideWidth = 960; pres.PageSetup.SlideHeight = 540;
+            dynamic slide = pres.Slides.Add(1, 12);
+            slide.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540).Name = "BG";
+
+            var c = new LiquidGlassAddin.Connect();
+            dynamic a = slide.Shapes.AddShape(5, 240, 150, 380, 220);
+            a.Name = "A"; a.Fill.ForeColor.RGB = 0x1B2B6B; a.Line.Visible = 0;
+            a.TextFrame.TextRange.Text = "STUCK";
+            a.Select();
+            c.InsertWithApp(app);
+            PumpIdle(2600);
+
+            dynamic g = FindGlass(slide);
+            if (g == null) { Say("!! 没生成玻璃"); return 1; }
+            Say("① 正常状态: 玻璃可见=" + (int)g.Visible + "  更新=" + c.UpdateForTest());
+
+            Say("---- ② 模拟「拖动预览没收尾」：玻璃藏起来 + 形状留下不透明图片填充 ----");
+            g = FindGlass(slide);          // 上一步「更新」换过图，旧引用已失效
+            if (g == null) { Say("!! 更新后玻璃没了"); return 1; }
+            g.Visible = 0;
+            try { g.Tags.Add("LG_Preview", "1"); } catch { }
+            PumpIdle(3000);
+            dynamic g2 = FindGlass(slide);
+            Say("   3 秒后: 玻璃可见=" + (int)(g2 == null ? -999 : g2.Visible) +
+                "  预览标记=" + Convert.ToString(g2.Tags["LG_Preview"]));
+            Say("   更新=" + c.UpdateForTest() + "   录制能否认出=" + (c.RecordGlassForTest() ? "能" : "不能"));
+
+            Say("---- ③ 老版本留下的卡死状态：玻璃藏着但没有标记，形状是不透明填充 ----");
+            dynamic g3 = FindGlass(slide);
+            if (g3 != null) { g3.Visible = 0; try { g3.Tags.Delete("LG_Preview"); } catch { } }
+            else { Say("   !! 找不到玻璃"); return 1; }
+            a.Fill.Visible = -1; a.Fill.Solid(); a.Fill.ForeColor.RGB = 0xFFFFFF; a.Fill.Transparency = 0;
+            PumpIdle(3000);
+            dynamic g4 = FindGlass(slide);
+            Say("   3 秒后: 玻璃可见=" + (int)(g4 == null ? -999 : g4.Visible));
+            Say("   更新=" + c.UpdateForTest() + "   录制能否认出=" + (c.RecordGlassForTest() ? "能" : "不能"));
+
+            Shot(slide, "stuck-final");
             return 0;
         }
 
