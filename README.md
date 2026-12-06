@@ -1,6 +1,6 @@
 # 液态玻璃 · PowerPoint 加载项
 
-本插件使用DeepSeek V4.1 Flash 1017和Kimi K3.1 Pro制作
+本插件使用Gemini 4、DeepSeek V4.1 Flash 1017和Kimi K3.1 Pro制作
 
 在 PowerPoint 里选中形状，点一下按钮，它就会变成 iOS 26 那样的**液态玻璃**面板。
 玻璃按**原生分辨率**渲染成图片插回本页，文字仍是普通文本框，会跟随液态玻璃一起移动 —— 换台电脑、用 WPS、手机上打开都正常显示。
