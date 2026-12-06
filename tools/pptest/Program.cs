@@ -69,13 +69,15 @@ namespace pptest
                 if (Array.IndexOf(args, "life") >= 0) return LifeTest(app);
                 if (Array.IndexOf(args, "drag") >= 0) return DragTest(app);
                 if (Array.IndexOf(args, "selglass") >= 0) return SelGlassTest(app);
+                if (Array.IndexOf(args, "updwhite") >= 0) return UpdWhiteTest(app);
+                if (Array.IndexOf(args, "ghostwhite") >= 0) return GhostWhiteTest(app);
                 if (Array.IndexOf(args, "bgmove") >= 0) return BgMoveTest(app);
                 if (Array.IndexOf(args, "anim") >= 0) return AnimTest(app);
                 if (Array.IndexOf(args, "animui") >= 0) return AnimUi();
                 if (Array.IndexOf(args, "matcheck") >= 0) return MatCheck(app);
                 if (Array.IndexOf(args, "flow2") >= 0) return Flow2(app);
 
-                dynamic pres = app.Presentations.Add();
+                dynamic pres = NewPres(app);
                 pres.PageSetup.SlideWidth = 960;
                 pres.PageSetup.SlideHeight = 540;
                 dynamic slide = pres.Slides.Add(1, 12);
@@ -160,8 +162,35 @@ namespace pptest
             }
             finally
             {
-                try { if (app != null) app.Visible = -1; } catch { }
+                CloseAllPres(app);
             }
+        }
+
+        /// <summary>测试里开出来的演示文稿都记在这，收尾时全部关掉，别在桌面上留一堆 PowerPoint 窗口。</summary>
+        private static readonly System.Collections.Generic.List<dynamic> _pres =
+            new System.Collections.Generic.List<dynamic>();
+
+        private static dynamic NewPres(dynamic app)
+        {
+            dynamic p = app.Presentations.Add();
+            _pres.Add(p);
+            return p;
+        }
+
+        private static void CloseAllPres(dynamic app)
+        {
+            foreach (var p in _pres)
+            {
+                try { p.Saved = -1; } catch { }      // 标成"已保存"，Close 就不弹是否保存
+                try { p.Close(); } catch { }
+            }
+            _pres.Clear();
+            try
+            {
+                // 一个演示文稿都不剩了才退出，避免把用户自己开着的文件一起关掉
+                if (app != null && (int)app.Presentations.Count == 0) app.Quit();
+            }
+            catch { }
         }
 
         private static int Probe(dynamic app)
@@ -241,7 +270,7 @@ namespace pptest
 
         private static int DockTest(dynamic app)
         {
-            dynamic pres = app.Presentations.Add();
+            dynamic pres = NewPres(app);
             pres.PageSetup.SlideWidth = 960;
             pres.PageSetup.SlideHeight = 540;
             dynamic slide = pres.Slides.Add(1, 12);
@@ -329,7 +358,7 @@ namespace pptest
 
         private static int BarTest(dynamic app)
         {
-            dynamic pres = app.Presentations.Add();
+            dynamic pres = NewPres(app);
             pres.PageSetup.SlideWidth = 960;
             pres.PageSetup.SlideHeight = 540;
             dynamic slide = pres.Slides.Add(1, 12);
@@ -393,7 +422,7 @@ namespace pptest
         }
 
         private static int Tree(dynamic app)
-        {            dynamic pres = app.Presentations.Add();
+        {            dynamic pres = NewPres(app);
             pres.PageSetup.SlideWidth = 960;
             pres.PageSetup.SlideHeight = 540;
             dynamic slide = pres.Slides.Add(1, 12);
@@ -421,7 +450,7 @@ namespace pptest
 
         private static int PaneTest(dynamic app)
         {
-            dynamic pres = app.Presentations.Add();
+            dynamic pres = NewPres(app);
             pres.PageSetup.SlideWidth = 960;
             pres.PageSetup.SlideHeight = 540;
             dynamic slide = pres.Slides.Add(1, 12);
@@ -459,7 +488,7 @@ namespace pptest
 
         private static int Preset(dynamic app)
         {
-            dynamic pres = app.Presentations.Add();
+            dynamic pres = NewPres(app);
             pres.PageSetup.SlideWidth = 960;
             pres.PageSetup.SlideHeight = 540;
             dynamic slide = pres.Slides.Add(1, 12);
@@ -485,7 +514,7 @@ namespace pptest
 
         private static int Flow2(dynamic app)
         {
-            dynamic pres = app.Presentations.Add();
+            dynamic pres = NewPres(app);
             pres.PageSetup.SlideWidth = 960;
             pres.PageSetup.SlideHeight = 540;
             dynamic slide = pres.Slides.Add(1, 12);
@@ -529,7 +558,7 @@ namespace pptest
 
         private static int Dock4(dynamic app)
         {
-            dynamic pres = app.Presentations.Add();
+            dynamic pres = NewPres(app);
             pres.PageSetup.SlideWidth = 960;
             pres.PageSetup.SlideHeight = 540;
             dynamic slide = pres.Slides.Add(1, 12);
@@ -606,7 +635,7 @@ namespace pptest
 
         private static int Preset2(dynamic app)
         {
-            dynamic pres = app.Presentations.Add();
+            dynamic pres = NewPres(app);
             pres.PageSetup.SlideWidth = 960;
             pres.PageSetup.SlideHeight = 540;
             dynamic slide = pres.Slides.Add(1, 12);
@@ -656,7 +685,7 @@ namespace pptest
         /// <summary>回归：平滑圆角矩形 / 换预设不掉层级 / −+ 微调。</summary>
         private static int Fix1(dynamic app)
         {
-            dynamic pres = app.Presentations.Add();
+            dynamic pres = NewPres(app);
             pres.PageSetup.SlideWidth = 960;
             pres.PageSetup.SlideHeight = 540;
             dynamic slide = pres.Slides.Add(1, 12);
@@ -864,7 +893,7 @@ namespace pptest
         /// <summary>作用域：玻璃只折射"它那一层之下"的图层，中间形状不该浮在玻璃上。</summary>
         private static int Scope(dynamic app)
         {
-            dynamic pres = app.Presentations.Add();
+            dynamic pres = NewPres(app);
             pres.PageSetup.SlideWidth = 960; pres.PageSetup.SlideHeight = 540;
             dynamic slide = pres.Slides.Add(1, 12);
             slide.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540).Name = "BG";
@@ -917,7 +946,7 @@ namespace pptest
         /// <summary>真鼠标点参数框右边的 +，看数值会不会涨。</summary>
         private static int StepUi(dynamic app)
         {
-            dynamic pres = app.Presentations.Add();
+            dynamic pres = NewPres(app);
             pres.PageSetup.SlideWidth = 960; pres.PageSetup.SlideHeight = 540;
             dynamic slide = pres.Slides.Add(1, 12);
             slide.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540);
@@ -989,7 +1018,7 @@ namespace pptest
            互相把对方拖到一处，看着像"复制出一堆但只渲染一张"。 */
         private static int CopyTest(dynamic app)
         {
-            dynamic pres = app.Presentations.Add();
+            dynamic pres = NewPres(app);
             pres.PageSetup.SlideWidth = 960; pres.PageSetup.SlideHeight = 540;
             dynamic slide = pres.Slides.Add(1, 12);
             slide.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540).Name = "BG";
@@ -1084,7 +1113,7 @@ namespace pptest
         private static int AnimTest(dynamic app)
         {
             var c = new LiquidGlassAddin.Connect();
-            dynamic pres = app.Presentations.Add();
+            dynamic pres = NewPres(app);
             pres.PageSetup.SlideWidth = 960; pres.PageSetup.SlideHeight = 540;
             dynamic slide = pres.Slides.Add(1, 12);
             slide.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540).Name = "BG";
@@ -1146,7 +1175,7 @@ namespace pptest
 
         private static int StackTest(dynamic app)
         {
-            dynamic pres = app.Presentations.Add();
+            dynamic pres = NewPres(app);
             pres.PageSetup.SlideWidth = 960; pres.PageSetup.SlideHeight = 540;
             dynamic slide = pres.Slides.Add(1, 12);
             slide.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540).Name = "BG";
@@ -1251,7 +1280,7 @@ namespace pptest
         /* 选中解析：改参数不能改到"前一块玻璃"上；给第二个形状应用必须真的多出一块 */
         private static int SelTest(dynamic app)
         {
-            dynamic pres = app.Presentations.Add();
+            dynamic pres = NewPres(app);
             pres.PageSetup.SlideWidth = 960; pres.PageSetup.SlideHeight = 540;
             dynamic slide = pres.Slides.Add(1, 12);
             slide.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540).Name = "BG";
@@ -1328,7 +1357,7 @@ namespace pptest
         /* 生命周期：删玻璃、删形状、复制整页 —— 这三种"非正常路径"现在是什么表现 */
         private static int LifeTest(dynamic app)
         {
-            dynamic pres = app.Presentations.Add();
+            dynamic pres = NewPres(app);
             pres.PageSetup.SlideWidth = 960; pres.PageSetup.SlideHeight = 540;
             dynamic slide = pres.Slides.Add(1, 12);
             slide.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540).Name = "BG";
@@ -1488,7 +1517,7 @@ namespace pptest
         /* 拖动跟手：按住透明形状往右拖，量玻璃和形状之间的最大偏差（越小越"跟手"） */
         private static int DragTest(dynamic app)
         {
-            dynamic pres = app.Presentations.Add();
+            dynamic pres = NewPres(app);
             pres.PageSetup.SlideWidth = 960; pres.PageSetup.SlideHeight = 540;
             dynamic slide = pres.Slides.Add(1, 12);
             slide.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540).Name = "BG";
@@ -1557,10 +1586,140 @@ namespace pptest
             return 0;
         }
 
+        /* 玻璃被临时隐藏（拖动预览 / 录成视频后原件）时，形状不能被"幽灵还原"成白块 */
+        private static int GhostWhiteTest(dynamic app)
+        {
+            dynamic pres = NewPres(app);
+            pres.PageSetup.SlideWidth = 960; pres.PageSetup.SlideHeight = 540;
+            dynamic slide = pres.Slides.Add(1, 12);
+            slide.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540).Name = "BG";
+
+            var c = new LiquidGlassAddin.Connect();
+            dynamic a = slide.Shapes.AddShape(5, 240, 150, 380, 220);   // 5 = 矩形
+            a.Name = "A";
+            a.Fill.Solid(); a.Fill.ForeColor.RGB = 0xFFFFFF; a.Fill.Transparency = 0;  // 原来的样子：不透明白
+            a.Line.Visible = 0;
+            a.Select();
+            c.InsertWithApp(app);
+            PumpIdle(2600);
+
+            Say("应用后: 形状 fillVis=" + (int)a.Fill.Visible +
+                " 透明度=" + Math.Round((double)a.Fill.Transparency, 2) +
+                " LG_Applied=" + TagOf(slide, (int)a.Id).Length);
+
+            Say("---- 把玻璃临时隐藏（模拟拖动预览 / 录完视频的原件），等 4 秒 ----");
+            dynamic g = FindGlass(slide);
+            g.Visible = 0;
+            PumpIdle(4200);
+
+            Say("隐藏 4 秒后: 形状 fillVis=" + (int)a.Fill.Visible +
+                " 透明度=" + Math.Round((double)a.Fill.Transparency, 2));
+            bool white = false;
+            try { white = (int)a.Fill.Visible != 0 && (double)a.Fill.Transparency < 0.5; } catch { }
+            Say("  变成不透明白块了吗: " + white + "   (期望 False)");
+
+            g = FindGlass(slide);
+            if (g != null) { try { g.Visible = -1; } catch { } }
+            PumpIdle(1500);
+            Say("恢复可见后: 形状 fillVis=" + (int)a.Fill.Visible +
+                " 透明度=" + Math.Round((double)a.Fill.Transparency, 2));
+            Shot(slide, "ghost-final");
+            return 0;
+        }
+
+        /* 复现"点「更新」玻璃变白"：更新前后量图片平均色，同时看目标形状的填充是不是被还原了 */
+        private static int UpdWhiteTest(dynamic app)
+        {
+            dynamic pres = NewPres(app);
+            pres.PageSetup.SlideWidth = 960; pres.PageSetup.SlideHeight = 540;
+            dynamic slide = pres.Slides.Add(1, 12);
+            slide.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540).Name = "BG";
+
+            var c = new LiquidGlassAddin.Connect();
+            dynamic a = slide.Shapes.AddShape(5, 240, 150, 380, 220);
+            a.Name = "A"; a.Fill.ForeColor.RGB = 0x1B2B6B; a.Line.Visible = 0;
+            a.TextFrame.TextRange.Text = "UPD";
+            a.Select();
+            c.InsertWithApp(app);
+            PumpIdle(2600);
+
+            dynamic g = FindGlass(slide);
+            if (g == null) { Say("!! 没生成玻璃"); return 1; }
+            Say("应用后: 玻璃 " + RectOf(g) + "  z=" + (int)g.ZOrderPosition);
+            Say("       形状 fillVis=" + (int)a.Fill.Visible + " 透明度=" + Math.Round((double)a.Fill.Transparency, 1) +
+                " 文字可见=" + (int)a.TextFrame.TextRange.Font.Color.RGB);
+            string p1 = Path.Combine(_out, "upd_1_before.png");
+            try { File.Delete(p1); } catch { }
+            g.Export(p1, 2, 0, 0, 0);
+            Say("       图片平均色 " + MeanColor(p1));
+
+            Say("---- 点「更新」 ----");
+            c.UpdateWithApp(app);          // 等价于点功能区那个「更新」
+            PumpIdle(7000);
+
+            dynamic g2 = FindGlass(slide);
+            if (g2 == null) { Say("!! 更新后玻璃没了"); return 1; }
+            Say("更新后: 玻璃 " + RectOf(g2) + "  z=" + (int)g2.ZOrderPosition);
+            Say("       形状 fillVis=" + (int)a.Fill.Visible + " 透明度=" + Math.Round((double)a.Fill.Transparency, 1));
+            string p2 = Path.Combine(_out, "upd_2_after.png");
+            try { File.Delete(p2); } catch { }
+            g2.Export(p2, 2, 0, 0, 0);
+            Say("       图片平均色 " + MeanColor(p2));
+            Say("       变白了吗: " + IsWhitish(p2));
+
+            Say("---- 再点一次「更新」 ----");
+            c.UpdateWithApp(app);
+            PumpIdle(6000);
+            dynamic g3 = FindGlass(slide);
+            string p3 = Path.Combine(_out, "upd_3_again.png");
+            if (g3 != null) { try { File.Delete(p3); } catch { } g3.Export(p3, 2, 0, 0, 0); Say("       图片平均色 " + MeanColor(p3)); }
+            Shot(slide, "upd-final");
+            return 0;
+        }
+
+        /// <summary>图片平均 RGB（含 alpha 一起报，方便看出是不是整片白/透明）。</summary>
+        private static string MeanColor(string png)
+        {
+            try
+            {
+                using (var b = new Bitmap(png))
+                {
+                    long r = 0, gg = 0, bb = 0, al = 0, n = 0;
+                    for (int y = 0; y < b.Height; y += 3)
+                        for (int x = 0; x < b.Width; x += 3)
+                        {
+                            var c = b.GetPixel(x, y);
+                            r += c.R; gg += c.G; bb += c.B; al += c.A; n++;
+                        }
+                    if (n == 0) return "空图";
+                    return string.Format("R{0} G{1} B{2} A{3}  ({4}x{5})",
+                        r / n, gg / n, bb / n, al / n, b.Width, b.Height);
+                }
+            }
+            catch (Exception ex) { return "读不出 " + ex.Message; }
+        }
+
+        private static bool IsWhitish(string png)
+        {
+            try
+            {
+                using (var b = new Bitmap(png))
+                {
+                    long r = 0, gg = 0, bb = 0, n = 0;
+                    for (int y = 0; y < b.Height; y += 3)
+                        for (int x = 0; x < b.Width; x += 3)
+                        { var c = b.GetPixel(x, y); r += c.R; gg += c.G; bb += c.B; n++; }
+                    if (n == 0) return false;
+                    return (r / n) > 205 && (gg / n) > 205 && (bb / n) > 205;
+                }
+            }
+            catch { return false; }
+        }
+
         /* 复现：选中玻璃本身后点「更新 / 录制」说"没选中玻璃"；以及直接拖玻璃时底不动 */
         private static int SelGlassTest(dynamic app)
         {
-            dynamic pres = app.Presentations.Add();
+            dynamic pres = NewPres(app);
             pres.PageSetup.SlideWidth = 960; pres.PageSetup.SlideHeight = 540;
             dynamic slide = pres.Slides.Add(1, 12);
             slide.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540).Name = "BG";
@@ -1671,7 +1830,7 @@ namespace pptest
         /* 挪动背景图：玻璃的底必须跟着变（以前只数"下面有几个形状"，个数不变就永远不重截） */
         private static int BgMoveTest(dynamic app)
         {
-            dynamic pres = app.Presentations.Add();
+            dynamic pres = NewPres(app);
             pres.PageSetup.SlideWidth = 960; pres.PageSetup.SlideHeight = 540;
             dynamic slide = pres.Slides.Add(1, 12);
             dynamic bg = slide.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540);
@@ -1789,7 +1948,7 @@ namespace pptest
 
         private static int Recap(dynamic app)
         {
-            dynamic pres = app.Presentations.Add();
+            dynamic pres = NewPres(app);
             pres.PageSetup.SlideWidth = 960; pres.PageSetup.SlideHeight = 540;
             dynamic slide = pres.Slides.Add(1, 12);
             slide.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540).Name = "BG";
@@ -1850,7 +2009,7 @@ namespace pptest
 
         private static int MatCheck(dynamic app)
         {
-            dynamic pres = app.Presentations.Add();
+            dynamic pres = NewPres(app);
             pres.PageSetup.SlideWidth = 960; pres.PageSetup.SlideHeight = 540;
             dynamic slide = pres.Slides.Add(1, 12);
             slide.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540);
@@ -1924,7 +2083,7 @@ namespace pptest
 
         private static int Ribbon(dynamic app)
         {
-            dynamic pres = app.Presentations.Add();
+            dynamic pres = NewPres(app);
             pres.PageSetup.SlideWidth = 960;
             pres.PageSetup.SlideHeight = 540;
             dynamic slide = pres.Slides.Add(1, 12);
@@ -2002,7 +2161,7 @@ namespace pptest
 
         private static int Dock5(dynamic app)
         {
-            dynamic pres = app.Presentations.Add();
+            dynamic pres = NewPres(app);
             pres.PageSetup.SlideWidth = 960;
             pres.PageSetup.SlideHeight = 540;
             dynamic slide = pres.Slides.Add(1, 12);
@@ -2058,7 +2217,7 @@ namespace pptest
 
         private static int Dock3(dynamic app)
         {
-            dynamic pres = app.Presentations.Add();
+            dynamic pres = NewPres(app);
             pres.PageSetup.SlideWidth = 960;
             pres.PageSetup.SlideHeight = 540;
             dynamic slide = pres.Slides.Add(1, 12);
@@ -2116,7 +2275,7 @@ namespace pptest
 
         private static int Capsule(dynamic app)
         {
-            dynamic pres = app.Presentations.Add();
+            dynamic pres = NewPres(app);
             pres.PageSetup.SlideWidth = 960;
             pres.PageSetup.SlideHeight = 540;
             dynamic slide = pres.Slides.Add(1, 12);

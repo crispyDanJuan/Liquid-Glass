@@ -522,7 +522,15 @@ namespace LiquidGlassAddin
                 return;
             }
             // 兜底：万一某个配对一直"追不上"（图片被锁、跨页…），别让 25ms 的循环一直占着 UI 线程
-            if ((DateTime.UtcNow - _fastStart).TotalSeconds > 8) { try { _fast.Stop(); } catch { } _fastPairs.Clear(); return; }
+            if ((DateTime.UtcNow - _fastStart).TotalSeconds > 8)
+            {
+                // 必须先收尾再清空：拖动预览把玻璃 Visible 设成 0 了，
+                // 直接 Clear 会让它一直藏着 —— 用户看到的就是"玻璃变成一块白块"。
+                EndDragPreview();
+                try { _fast.Stop(); } catch { }
+                _fastPairs.Clear();
+                return;
+            }
             bool moved = false;
             string err = null;
             foreach (var p in _fastPairs)
@@ -749,7 +757,15 @@ namespace LiquidGlassAddin
                     {
                         if (_fast != null && !_fast.Enabled) { BuildFastPairs(slide); if (_fastPairs.Count > 0) _fast.Start(); }
                     }
-                    else if (_fast != null && _fast.Enabled) { _fast.Stop(); _fastPairs.Clear(); }
+                    else if (_fast != null && _fast.Enabled)
+                    {
+                        // 松手了：先收尾（把玻璃摆好、恢复可见），再清配对。
+                        // 以前直接 Clear，万一 _mouseWatch 没收到松手（跨窗口/焦点丢了），
+                        // 玻璃就一直停在"隐藏"状态，看起来就是白块。
+                        EndDragPreview();
+                        _fast.Stop();
+                        _fastPairs.Clear();
+                    }
                 }
                 catch { }
 
@@ -1253,6 +1269,43 @@ namespace LiquidGlassAddin
         }
 
         /// <summary>这批玻璃没法"原地重渲染"时，排进重截队列，交给 CheckBackdropStack 走完整的 Rebuild。</summary>
+        /// <summary>
+        /// 渲染结果是不是"一张空图"：整张接近纯色、几乎没有起伏。
+        /// 正常的玻璃一定有圆角/高光/投影，明暗标准差不会这么低。
+        /// 只认"又白又平"这一种，白底页面上的正常玻璃（有投影和弧边）不会被误判。
+        /// </summary>
+        private static bool LooksBlank(byte[] png, out string why)
+        {
+            why = null;
+            try
+            {
+                using (var ms = new MemoryStream(png))
+                using (var b = new Bitmap(ms))
+                {
+                    if (b.Width < 8 || b.Height < 8) { why = "尺寸异常 " + b.Width + "x" + b.Height; return true; }
+                    long sum = 0, sum2 = 0, n = 0;
+                    for (int y = 0; y < b.Height; y += 2)
+                        for (int x = 0; x < b.Width; x += 2)
+                        {
+                            var px = b.GetPixel(x, y);
+                            int lum = (px.R * 299 + px.G * 587 + px.B * 114) / 1000;
+                            sum += lum; sum2 += lum * lum; n++;
+                        }
+                    if (n == 0) return false;
+                    double mean = (double)sum / n;
+                    double var = (double)sum2 / n - mean * mean;
+                    double sd = var <= 0 ? 0 : Math.Sqrt(var);
+                    if (mean > 235 && sd < 3.0)
+                    {
+                        why = string.Format("接近纯白 mean={0:F0} sd={1:F1}", mean, sd);
+                        return true;
+                    }
+                }
+            }
+            catch (Exception ex) { why = "解码失败 " + ex.Message; return true; }
+            return false;
+        }
+
         private static void NeedRecapture(List<int> ids, string why)
         {
             foreach (int id in ids)
@@ -2854,6 +2907,16 @@ namespace LiquidGlassAddin
                 var c = it.C;
                 if (i >= shots.Count || shots[i] == null) continue;
 
+                // 渲染偶尔会吐出一张纯白/纯色的空图（浏览器那边偶尔掉上下文），
+                // 直接贴上去就是"整块不透明白矩形"。宁可保留旧玻璃，也不要贴一张白图。
+                if (LooksBlank(shots[i], out string why))
+                {
+                    Log("render 输出异常（" + why + "），跳过这张，保留旧玻璃 id=" +
+                        (c.Shape != null ? (int)c.Shape.Id : 0));
+                    try { File.Delete(it.BgPath); } catch { }
+                    continue;
+                }
+
                 string piece = Path.Combine(WorkDir, "glass_" + Guid.NewGuid().ToString("N") + ".png");
                 File.WriteAllBytes(piece, shots[i]);
                 try { File.Delete(it.BgPath); } catch { }
@@ -3117,6 +3180,18 @@ namespace LiquidGlassAddin
             {
                 try { shape.Visible = 0; } catch { }   // 图片之类没有 Fill 的，只能藏
             }
+            // 兜底校验：某些填充（图片填充、主题渐变）设完 Solid 之后透明度吃不进去，
+            // 结果就是一块**不透明白矩形**盖在玻璃上 —— 圆角和投影全看不见了。
+            // 宁可把填充藏起来（还能点得到文字），也不能留一块白板。
+            try
+            {
+                if ((int)shape.Fill.Visible != 0 && (double)shape.Fill.Transparency < 0.95)
+                {
+                    Log("target fill 透明度没生效（tr=" + shape.Fill.Transparency + "），改成隐藏填充 id=" + (int)shape.Id);
+                    shape.Fill.Visible = 0;
+                }
+            }
+            catch { }
         }
 
         private static bool CropCard(string src, Card c, double pxPerPt, int W, int H, string dst, out Rectangle rect)
@@ -3475,9 +3550,28 @@ namespace LiquidGlassAddin
         private static void RestoreGhostShapes(dynamic slide, dynamic shapes, int n,
             bool[] isGlassAt, int[] idAt, GlassInfo[] infoAt)
         {
+            // 关键：isGlassAt / infoAt 只统计"可见"的玻璃。而拖动预览期间玻璃会被临时
+            // Visible=0，录成视频之后原件也是隐藏的。这两种时候它的目标形状**依然有玻璃**，
+            // 绝不能当成"玻璃被删了"去还原填充 —— 还原出来就是原来的白底/纯色，
+            // 看起来正是"玻璃变成一块不透明白矩形"。所以这里不看 Visible，全量扫一遍。
             var targets = new HashSet<int>();
             for (int i = 1; i <= n; i++)
-                if (infoAt[i] != null && infoAt[i].TargetId != 0) targets.Add(infoAt[i].TargetId);
+            {
+                dynamic s = shapes[i];
+                if (!IsGlass(s)) continue;
+                int tid = 0;
+                try
+                {
+                    string raw = Convert.ToString(s.Tags["LG_Data"]);
+                    if (!string.IsNullOrEmpty(raw))
+                    {
+                        var d = Json.Read(raw) as Dictionary<string, object>;
+                        if (d != null && d.ContainsKey("tid")) tid = (int)GlassParams.ToD(d["tid"], 0);
+                    }
+                }
+                catch { }
+                if (tid != 0) targets.Add(tid);
+            }
 
             for (int i = 1; i <= n; i++)
             {
@@ -3778,6 +3872,9 @@ namespace LiquidGlassAddin
         {
             _app = app;
             ApplyToSelection();
+            // 正常安装时 watch 由 OnConnection 起过，这里是幂等的兜底；
+            // pptest 直接 new 出来的实例没有 OnConnection，不起 watch 就测不到跟随/自动重渲染。
+            if (_watch == null) StartWatch();
         }
 
         /// <summary>
