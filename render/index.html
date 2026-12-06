@@ -19,14 +19,15 @@
   'use strict';
 
   function fail(e) {
+    var msg = String((e && (e.stack || e.message)) || e);
     var d = document.createElement('div');
     d.id = 'err';
-    d.textContent = 'ERR ' + (e && (e.stack || e.message) || e);
+    d.textContent = 'ERR ' + msg;
     document.body.appendChild(d);
+    window.__LG_ERR__ = msg;
     document.title = 'LG_ERROR';
   }
 
-  /* 同步渲染：图片在 load 之前已经解码完，避免无头截图抢跑 */
   function render() {
     try {
       var job = window.__LG_JOB__;
@@ -37,17 +38,12 @@
       if (!img.naturalWidth) throw new Error('background not decoded');
 
       var glCanvas = document.getElementById('gl');
-      glCanvas.width = W; glCanvas.height = H;
       var lg = new LiquidGlass(glCanvas);
       lg.configure(W, H);
       lg.setBackground({ type: 'image', el: img });
       lg.setCards(job.cards || []);
-      lg.render(0);
-
-      var out = lg.capture({ alpha: job.alpha !== false, scale: 1 });
-      out.id = 'out';
-      document.body.removeChild(glCanvas);
-      document.body.appendChild(out);
+      lg.render(0, { present: false });
+      lg.present({ alpha: job.alpha !== false });
 
       document.title = 'LG_READY ' + W + 'x' + H;
       window.__LG_DONE__ = true;
