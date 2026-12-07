@@ -758,8 +758,6 @@ $('#expPng').onclick = () => {
   const out = gl.capture({ alpha: true });
   out.toBlob(async b => {
     download(b, 'liquid-glass.png');
-    // 同时导出背景底图，方便在 PPT 里对位
-    const bgOnly = gl.capture({ alpha: false });
     toast('已导出透明玻璃层 PNG');
   }, 'image/png');
 };

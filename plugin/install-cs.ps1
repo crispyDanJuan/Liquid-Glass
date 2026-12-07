@@ -18,10 +18,14 @@ if ($repoMode) { $root = Split-Path -Parent $here } else { $root = $here }
 $dst      = Join-Path $env:APPDATA "LiquidGlass"
 $guid     = "{9A1B7C42-7F3E-4C2B-9D61-3E8B2A57C104}"
 $progId   = "LiquidGlassAddin.Connect"
+$paneGuid = "{6E4A9D12-5B8C-4F1E-A273-8C4D1E9B3F21}"
+$paneProg = "LiquidGlassAddin.ParamPaneHost"
 $base     = "HKCU:\Software\Microsoft\Office\PowerPoint\Addins"
 $addinKey = Join-Path $base $progId
 $clsidKey = "HKCU:\Software\Classes\CLSID\$guid"
 $progKey  = "HKCU:\Software\Classes\$progId"
+$paneClsidKey = "HKCU:\Software\Classes\CLSID\$paneGuid"
+$paneProgKey  = "HKCU:\Software\Classes\$paneProg"
 
 function Stop-PowerPoint {
     $p = Get-Process POWERPNT -ErrorAction SilentlyContinue
@@ -37,7 +41,7 @@ if ($Uninstall) {
     Say "== 卸载液态玻璃 ==" Cyan
     Stop-PowerPoint
 
-    foreach ($k in @($addinKey, $clsidKey, $progKey)) {
+    foreach ($k in @($addinKey, $clsidKey, $progKey, $paneClsidKey, $paneProgKey)) {
         if (Test-Path $k) { Remove-Item $k -Recurse -Force -ErrorAction SilentlyContinue }
     }
     # 早期 VBA 版本留下的东西
@@ -86,7 +90,7 @@ if ($rel -lt 528040) {
 }
 Ok "   .NET Framework 4.8  OK"
 
-# 渲染靠本机 Edge / Chrome 的无头模式，两个都没有就跑不起来
+# 优先使用内置原生多线程引擎（零外部依赖）；本机 Edge / Chrome 作为可选备用内核
 $cands = @(
     (Join-Path ${env:ProgramFiles(x86)} "Microsoft\Edge\Application\msedge.exe"),
     (Join-Path $env:ProgramFiles "Microsoft\Edge\Application\msedge.exe"),
@@ -95,13 +99,12 @@ $cands = @(
     (Join-Path ${env:ProgramFiles(x86)} "Google\Chrome\Application\chrome.exe")
 )
 $browser = $cands | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
-if (-not $browser) {
-    Bad "   没找到 Microsoft Edge 或 Google Chrome，玻璃渲染不了。"
-    Bad "   Windows 10/11 自带 Edge，若被精简过请先装 Edge。"
-    throw "环境不满足"
+if ($browser) {
+    $browserName = if ((Split-Path $browser -Leaf) -like "*msedge*") { "Microsoft Edge" } else { "Google Chrome" }
+    Ok ("   原生多线程引擎 OK（备用内核：" + $browserName + "）")
+} else {
+    Ok "   原生多线程引擎 OK（未检测到 Edge/Chrome，不影响正常使用）"
 }
-$browserName = if ((Split-Path $browser -Leaf) -like "*msedge*") { "Microsoft Edge" } else { "Google Chrome" }
-Ok ("   渲染内核  " + $browserName + "  OK")
 
 Stop-PowerPoint
 
@@ -155,6 +158,41 @@ Set-ItemProperty -Path $inproc -Name "Class" -Value $progId
 Set-ItemProperty -Path $inproc -Name "Assembly" -Value "LiquidGlassAddin, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
 Set-ItemProperty -Path $inproc -Name "RuntimeVersion" -Value "v4.0.30319"
 Set-ItemProperty -Path $inproc -Name "CodeBase" -Value ("file:///" + ($dll -replace '\\', '/'))
+
+# 注册原生任务窗格 ActiveX 宿主 (ICustomTaskPaneConsumer / CreateCTP，对齐 RegAsm + ActiveX 规范)
+if (-not (Test-Path $paneProgKey)) { New-Item -Path $paneProgKey -Force | Out-Null }
+Set-ItemProperty -Path $paneProgKey -Name "(default)" -Value $paneProg
+if (-not (Test-Path (Join-Path $paneProgKey "CLSID"))) { New-Item -Path (Join-Path $paneProgKey "CLSID") -Force | Out-Null }
+Set-ItemProperty -Path (Join-Path $paneProgKey "CLSID") -Name "(default)" -Value $paneGuid
+
+if (-not (Test-Path $paneClsidKey)) { New-Item -Path $paneClsidKey -Force | Out-Null }
+Set-ItemProperty -Path $paneClsidKey -Name "(default)" -Value $paneProg
+if (-not (Test-Path (Join-Path $paneClsidKey "ProgId"))) { New-Item -Path (Join-Path $paneClsidKey "ProgId") -Force | Out-Null }
+Set-ItemProperty -Path (Join-Path $paneClsidKey "ProgId") -Name "(default)" -Value $paneProg
+if (-not (Test-Path (Join-Path $paneClsidKey "Control"))) { New-Item -Path (Join-Path $paneClsidKey "Control") -Force | Out-Null }
+if (-not (Test-Path (Join-Path $paneClsidKey "Programmable"))) { New-Item -Path (Join-Path $paneClsidKey "Programmable") -Force | Out-Null }
+if (-not (Test-Path (Join-Path $paneClsidKey "MiscStatus"))) { New-Item -Path (Join-Path $paneClsidKey "MiscStatus") -Force | Out-Null }
+Set-ItemProperty -Path (Join-Path $paneClsidKey "MiscStatus") -Name "(default)" -Value "0"
+if (-not (Test-Path (Join-Path $paneClsidKey "MiscStatus\1"))) { New-Item -Path (Join-Path $paneClsidKey "MiscStatus\1") -Force | Out-Null }
+Set-ItemProperty -Path (Join-Path $paneClsidKey "MiscStatus\1") -Name "(default)" -Value "131473"
+$netCat = Join-Path $paneClsidKey "Implemented Categories\{62C8FE65-4EBB-45E7-B440-6E39B2CDBF29}"
+if (-not (Test-Path $netCat)) { New-Item -Path $netCat -Force | Out-Null }
+
+$paneInproc = Join-Path $paneClsidKey "InprocServer32"
+if (-not (Test-Path $paneInproc)) { New-Item -Path $paneInproc -Force | Out-Null }
+Set-ItemProperty -Path $paneInproc -Name "(default)" -Value (Join-Path $env:WINDIR "System32\mscoree.dll")
+Set-ItemProperty -Path $paneInproc -Name "ThreadingModel" -Value "Both"
+Set-ItemProperty -Path $paneInproc -Name "Class" -Value $paneProg
+Set-ItemProperty -Path $paneInproc -Name "Assembly" -Value "LiquidGlassAddin, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+Set-ItemProperty -Path $paneInproc -Name "RuntimeVersion" -Value "v4.0.30319"
+Set-ItemProperty -Path $paneInproc -Name "CodeBase" -Value ("file:///" + ($dll -replace '\\', '/'))
+
+$paneVer = Join-Path $paneInproc "1.0.0.0"
+if (-not (Test-Path $paneVer)) { New-Item -Path $paneVer -Force | Out-Null }
+Set-ItemProperty -Path $paneVer -Name "Class" -Value $paneProg
+Set-ItemProperty -Path $paneVer -Name "Assembly" -Value "LiquidGlassAddin, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+Set-ItemProperty -Path $paneVer -Name "RuntimeVersion" -Value "v4.0.30319"
+Set-ItemProperty -Path $paneVer -Name "CodeBase" -Value ("file:///" + ($dll -replace '\\', '/'))
 
 # ---------------------------------------------------------------- 挂到功能区
 Say "== 4 注册到 PowerPoint ==" Cyan

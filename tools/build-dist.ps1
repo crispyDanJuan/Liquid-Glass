@@ -1,15 +1,18 @@
-﻿param([string]$Version = "3.5")
+﻿param(
+    [string]$Version = "4.0",
+    [string]$Prefix  = "LiquidGlassv"
+)
 
-# 打一个可直接发给别人的发行包：
-#   dist\液态玻璃-v3.5\        解压即用（双击 安装.bat）
-#   dist\液态玻璃-v3.5.zip     发给别人就发这个
+# 打一个可直接发给别人 / 上传 GitHub Release 的发行包：
+#   dist\LiquidGlassv4.0\        解压即用（双击 安装.bat）
+#   dist\LiquidGlassv4.0.zip     直接发给别人或上传 GitHub
 # 只带运行必需的文件：dll + 渲染页 + 渲染引擎 + 安装/卸载脚本 + 说明。
 
 $ErrorActionPreference = "Stop"
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
 
 $root = Split-Path -Parent $PSScriptRoot
-$name = "液态玻璃-v$Version"
+$name = "$Prefix$Version"
 $stage = Join-Path $root "dist\$name"
 $zip   = Join-Path $root "dist\$name.zip"
 

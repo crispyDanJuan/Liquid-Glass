@@ -63,6 +63,7 @@ namespace pptest
                 if (Array.IndexOf(args, "scope") >= 0) return Scope(app);
                 if (Array.IndexOf(args, "stepui") >= 0) return StepUi(app);
                 if (Array.IndexOf(args, "recap") >= 0) return Recap(app);
+                if (Array.IndexOf(args, "copybug") >= 0) return CopyBugTest(app);
                 if (Array.IndexOf(args, "copy") >= 0) return CopyTest(app);
                 if (Array.IndexOf(args, "stack") >= 0) return StackTest(app);
                 if (Array.IndexOf(args, "sel") >= 0) return SelTest(app);
@@ -73,6 +74,7 @@ namespace pptest
                 if (Array.IndexOf(args, "ghostwhite") >= 0) return GhostWhiteTest(app);
                 if (Array.IndexOf(args, "stuck") >= 0) return StuckPreviewTest(app);
                 if (Array.IndexOf(args, "bgmove") >= 0) return BgMoveTest(app);
+                if (Array.IndexOf(args, "trans") >= 0) return TransTest(app);
                 if (Array.IndexOf(args, "anim") >= 0) return AnimTest(app);
                 if (Array.IndexOf(args, "animui") >= 0) return AnimUi();
                 if (Array.IndexOf(args, "matcheck") >= 0) return MatCheck(app);
@@ -1172,6 +1174,476 @@ namespace pptest
             Say("   形状总数=" + (int)slide.Shapes.Count);
             bool hiddenOk = g2 == null || (int)g2.Visible == 0;
             return (videos == 1 && hiddenOk) ? 0 : 3;
+        }
+
+        /* ---------------- 跨页切换端到端 ---------------- */
+
+        private static dynamic MakeGlassSlide(dynamic app, dynamic pres, LiquidGlassAddin.Connect c, int idx,
+            float x, float y, float w, float h, bool photoBg, int bgColor)
+        {
+            dynamic s = pres.Slides.Add(idx, 12);
+            app.ActiveWindow.View.GotoSlide(idx);
+            if (photoBg)
+                s.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540).Name = "BG";
+            else
+            {
+                dynamic r = s.Shapes.AddShape(1, 0, 0, 960, 540);
+                r.Name = "BG"; r.Fill.ForeColor.RGB = bgColor; r.Line.Visible = 0;
+                dynamic stripe = s.Shapes.AddShape(1, 0, 230, 960, 80);
+                stripe.Name = "Stripe"; stripe.Fill.ForeColor.RGB = 0xFFFFFF; stripe.Line.Visible = 0;
+            }
+            dynamic card = s.Shapes.AddShape(5, x, y, w, h);
+            card.Name = "!!hero";
+            card.Fill.ForeColor.RGB = 0x1B2B6B; card.Line.Visible = 0;
+            card.TextFrame.TextRange.Text = "Liquid Glass";
+            card.TextFrame.TextRange.Font.Size = 26;
+            card.TextFrame.TextRange.Font.Color.RGB = 0xFFFFFF;
+            card.Select();
+            c.InsertWithApp(app);
+            PumpIdle(1500);
+            return s;
+        }
+
+        private static double ImgDiff(string a, string b)
+        {
+            using (var ba = new Bitmap(a)) using (var bb0 = new Bitmap(b))
+            using (var bb = new Bitmap(bb0, ba.Width, ba.Height))
+            {
+                long sum = 0; int n = 0;
+                for (int y = 0; y < ba.Height; y += 4)
+                    for (int x = 0; x < ba.Width; x += 4)
+                    {
+                        Color p = ba.GetPixel(x, y), q = bb.GetPixel(x, y);
+                        sum += Math.Abs(p.R - q.R) + Math.Abs(p.G - q.G) + Math.Abs(p.B - q.B); n++;
+                    }
+                return (double)sum / (n * 3);
+            }
+        }
+
+        private static dynamic FindTrans(dynamic slide)
+        {
+            for (int i = 1; i <= (int)slide.Shapes.Count; i++)
+            {
+                dynamic s = slide.Shapes[i];
+                try { if ((string)s.Tags["LG_Kind"] == "trans") return s; } catch { }
+            }
+            return null;
+        }
+
+        private static string SeqDump(dynamic slide)
+        {
+            var sb = new System.Text.StringBuilder();
+            dynamic seq = slide.TimeLine.MainSequence;
+            for (int i = 1; i <= (int)seq.Count; i++)
+            {
+                dynamic ef = seq[i];
+                sb.Append("[" + i + " " + ef.Shape.Name + " type=" + ef.EffectType + " exit=" + ef.Exit
+                    + " trig=" + ef.Timing.TriggerType + " delay=" + ((float)ef.Timing.TriggerDelayTime).ToString("0.00") + "] ");
+            }
+            return sb.ToString();
+        }
+
+        private static int TransTest(dynamic app)
+        {
+            string outDir = Path.Combine(_out, "trans");
+            try { if (Directory.Exists(outDir)) Directory.Delete(outDir, true); } catch { }
+            Directory.CreateDirectory(outDir);
+            int fails = 0;
+            var c = new LiquidGlassAddin.Connect();
+            dynamic pres = NewPres(app);
+            pres.PageSetup.SlideWidth = 960; pres.PageSetup.SlideHeight = 540;
+
+            // 两页同一张底图，玻璃从左上小卡片变到右下大卡片
+            dynamic s1 = MakeGlassSlide(app, pres, c, 1, 80, 80, 300, 160, true, 0);
+            dynamic s2 = MakeGlassSlide(app, pres, c, 2, 480, 250, 420, 230, true, 0);
+            s2.SlideShowTransition.EntryEffect = 3954;
+            s2.SlideShowTransition.Duration = 1.2f;
+
+            // B 页加一个「与上一动画同时」的普通文字进入 + 一个「上一动画之后」，用来验证顺延与还原
+            dynamic note = s2.Shapes.AddTextbox(1, 40, 470, 300, 40);
+            note.Name = "Note"; note.TextFrame.TextRange.Text = "note";
+            dynamic note2 = s2.Shapes.AddTextbox(1, 40, 20, 300, 40);
+            note2.Name = "Note2"; note2.TextFrame.TextRange.Text = "note2";
+            dynamic e1 = s2.TimeLine.MainSequence.AddEffect(note, 10, 0, 2);   // 淡入，同时
+            e1.Timing.TriggerDelayTime = 0.3f;
+            dynamic e2 = s2.TimeLine.MainSequence.AddEffect(note2, 10, 0, 3);  // 淡入，之后
+            Say("B 页原始动画: " + SeqDump(s2));
+
+            // 先导出两页的静态参考图（生成前）
+            string refA = Path.Combine(outDir, "refA.png"), refB = Path.Combine(outDir, "refB.png");
+            s1.Export(refA, "PNG", 1280, 720);
+            note.Visible = 0; note2.Visible = 0;
+            s2.Export(refB, "PNG", 1280, 720);
+            note.Visible = -1; note2.Visible = -1;
+
+            // ===== 测试 1：底图相同 + 平滑 + 开场临时视频 =====
+            Say("== 测试 1：同底图平滑 / 开场视频 ==");
+            app.ActiveWindow.View.GotoSlide(2);
+            var sw = Stopwatch.StartNew();
+            string r1 = c.RecordTransitionWithApp(app, "inplace", 1.2, 30, 720, false);
+            Say("   " + sw.ElapsedMilliseconds + "ms " + r1);
+            dynamic v1 = FindTrans(s2);
+            int eff1 = (int)s2.SlideShowTransition.EntryEffect;
+            Say("   视频=" + (v1 != null) + " B页切换=" + eff1 + "(期望0) 备份=" + s2.Tags["LG_TransOrigEffect"]);
+            Say("   时间轴: " + SeqDump(s2));
+            if (v1 == null || eff1 != 0) fails++;
+            // 视频文件在 %APPDATA%/LiquidGlass/trans 里，取最新一个
+            string transDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "LiquidGlass", "trans");
+            string latest = LatestMp4(transDir);
+            string d1 = c.DumpVideoFrames(latest, Path.Combine(outDir, "t1"), new[] { 0, 9, 18, 27, -1 });
+            Say("   抽帧: " + d1 + "  " + latest);
+            string t1dir = Path.Combine(outDir, "t1");
+            string[] fr1 = Directory.GetFiles(t1dir, "f*.png"); Array.Sort(fr1);
+            if (fr1.Length >= 2)
+            {
+                double dA = ImgDiff(fr1[0], refA), dB = ImgDiff(fr1[fr1.Length - 1], refB);
+                Say("   首帧 vs A页差异=" + dA.ToString("0.00") + "  尾帧 vs B页差异=" + dB.ToString("0.00") + "（期望 < 7.5）");
+                if (dA > 7.5 || dB > 7.5) fails++;
+            }
+            else fails++;
+
+            // 删掉视频 → 自动还原
+            Say("== 删视频 → 等自动还原 ==");
+            if (v1 != null) v1.Delete();
+            PumpIdle(3000);
+            int effR = (int)s2.SlideShowTransition.EntryEffect;
+            Say("   B页切换=" + effR + "(期望3954) 时长=" + s2.SlideShowTransition.Duration + "  时间轴: " + SeqDump(s2));
+            if (effR != 3954) fails++;
+
+            // ===== 测试 2：B 页换底图（走 PPT 原生底图）+ 过渡页 =====
+            Say("== 测试 2：不同底图平滑 / 过渡页 ==");
+            dynamic s3 = MakeGlassSlide(app, pres, c, 3, 500, 120, 360, 200, false, 0x7A3B12);
+            s3.SlideShowTransition.EntryEffect = 3954;
+            s3.SlideShowTransition.Duration = 1.0f;
+            string refC = Path.Combine(outDir, "refC.png");
+            s3.Export(refC, "PNG", 1280, 720);
+            // 这里 A 页是第 2 页：导出它不带注释的终态
+            string refB2 = Path.Combine(outDir, "refB2.png");
+            s2.Export(refB2, "PNG", 1280, 720);
+            app.ActiveWindow.View.GotoSlide(3);
+            int before = (int)pres.Slides.Count;
+            sw.Restart();
+            string r2 = c.RecordTransitionWithApp(app, "bridge", 1.0, 30, 720, false);
+            Say("   " + sw.ElapsedMilliseconds + "ms " + r2);
+            int after = (int)pres.Slides.Count;
+            dynamic bridge = pres.Slides[3];
+            string isBridge = ""; try { isBridge = (string)bridge.Tags["LG_TransBridge"]; } catch { }
+            Say("   页数 " + before + "→" + after + "(期望+1) 第3页是过渡页=" + isBridge + " 自动换片=" + bridge.SlideShowTransition.AdvanceOnTime + "/" + bridge.SlideShowTransition.AdvanceTime
+                + "  目标页切换=" + pres.Slides[4].SlideShowTransition.EntryEffect);
+            if (after != before + 1 || isBridge != "1") fails++;
+            string latest2 = LatestMp4(transDir);
+            string d2 = c.DumpVideoFrames(latest2, Path.Combine(outDir, "t2"), new[] { 0, 8, 15, 22, -1 });
+            Say("   抽帧: " + d2);
+            string[] fr2 = Directory.GetFiles(Path.Combine(outDir, "t2"), "f*.png"); Array.Sort(fr2);
+            if (fr2.Length >= 2)
+            {
+                double dA = ImgDiff(fr2[0], refB2), dB = ImgDiff(fr2[fr2.Length - 1], refC);
+                Say("   首帧 vs 上一页=" + dA.ToString("0.00") + "  尾帧 vs 目标页=" + dB.ToString("0.00") + "（期望 < 7.5）");
+                if (dA > 7.5 || dB > 7.5) fails++;
+            }
+            else fails++;
+
+            // 重录：过渡页应复用，不应越来越多
+            app.ActiveWindow.View.GotoSlide(4);
+            string r3 = c.RecordTransitionWithApp(app, "bridge", 1.0, 30, 720, false);
+            Say("   重录: " + r3 + " 页数=" + pres.Slides.Count + "(期望" + after + ")");
+            if ((int)pres.Slides.Count != after) fails++;
+
+            // 切回开场模式：过渡页应被删掉
+            string r4 = c.RecordTransitionWithApp(app, "inplace", 1.0, 30, 720, false);
+            Say("   改成开场模式: " + r4 + " 页数=" + pres.Slides.Count + "(期望" + before + ")");
+            if ((int)pres.Slides.Count != before) fails++;
+
+            // ===== 测试 3：推进切换（Push 3853）+ 跨页固定悬浮玻璃 =====
+            Say("== 测试 3：推进切换（Push 3853）/ 原地悬浮玻璃 ==");
+            dynamic s4 = pres.Slides.Add(4, 12);
+            app.ActiveWindow.View.GotoSlide(4);
+            dynamic bg4 = s4.Shapes.AddShape(1, 0, 0, 960, 540); bg4.Name = "BG4"; bg4.Fill.ForeColor.RGB = 0x2233AA; bg4.Line.Visible = 0;
+            dynamic bar4 = s4.Shapes.AddShape(1, 0, 200, 960, 140); bar4.Name = "Bar4"; bar4.Fill.ForeColor.RGB = 0xFFFFFF; bar4.Line.Visible = 0;
+            dynamic fix4 = s4.Shapes.AddShape(5, 280, 150, 400, 240);
+            fix4.Name = "!!fixed"; fix4.Fill.ForeColor.RGB = 0x1B2B6B; fix4.Line.Visible = 0;
+            fix4.TextFrame.TextRange.Text = "Fixed HUD"; fix4.TextFrame.TextRange.Font.Size = 26; fix4.TextFrame.TextRange.Font.Color.RGB = 0xFFFFFF;
+            fix4.Select(); c.InsertWithApp(app); PumpIdle(1500);
+
+            dynamic s5 = pres.Slides.Add(5, 12);
+            app.ActiveWindow.View.GotoSlide(5);
+            dynamic bg5 = s5.Shapes.AddShape(1, 0, 0, 960, 540); bg5.Name = "BG5"; bg5.Fill.ForeColor.RGB = 0xAA4411; bg5.Line.Visible = 0;
+            dynamic bar5 = s5.Shapes.AddShape(1, 410, 0, 140, 540); bar5.Name = "Bar5"; bar5.Fill.ForeColor.RGB = 0x44EEFF; bar5.Line.Visible = 0;
+            dynamic fix5 = s5.Shapes.AddShape(5, 280, 150, 400, 240);
+            fix5.Name = "!!fixed"; fix5.Fill.ForeColor.RGB = 0x1B2B6B; fix5.Line.Visible = 0;
+            fix5.TextFrame.TextRange.Text = "Fixed HUD"; fix5.TextFrame.TextRange.Font.Size = 26; fix5.TextFrame.TextRange.Font.Color.RGB = 0xFFFFFF;
+            fix5.Select(); c.InsertWithApp(app); PumpIdle(1500);
+            s5.SlideShowTransition.EntryEffect = 3853; // ppEffectPushLeft
+            s5.SlideShowTransition.Duration = 1.0f;
+
+            string refS4 = Path.Combine(outDir, "refS4.png"), refS5 = Path.Combine(outDir, "refS5.png");
+            s4.Export(refS4, "PNG", 1280, 720);
+            s5.Export(refS5, "PNG", 1280, 720);
+
+            app.ActiveWindow.View.GotoSlide(5);
+            string r5 = c.RecordTransitionWithApp(app, "inplace", 1.0, 30, 720, false);
+            Say("   " + r5);
+            string latest3 = LatestMp4(transDir);
+            string d3 = c.DumpVideoFrames(latest3, Path.Combine(outDir, "t3"), new[] { 0, 8, 15, 22, -1 });
+            Say("   抽帧: " + d3);
+            string[] fr3 = Directory.GetFiles(Path.Combine(outDir, "t3"), "f*.png"); Array.Sort(fr3);
+            if (fr3.Length >= 2)
+            {
+                double dA = ImgDiff(fr3[0], refS4), dB = ImgDiff(fr3[fr3.Length - 1], refS5);
+                Say("   首帧 vs S4差异=" + dA.ToString("0.00") + "  尾帧 vs S5差异=" + dB.ToString("0.00") + "（期望 < 3.5）");
+                if (dA > 3.5 || dB > 3.5) fails++;
+            }
+            else fails++;
+
+            // ===== 测试 4：正圆 ↔ 圆角矩形 !! 跨页连续变形 =====
+            Say("== 测试 4：正圆 ↔ 圆角矩形连续变形 ==");
+            dynamic s6 = pres.Slides.Add(6, 12);
+            app.ActiveWindow.View.GotoSlide(6);
+            s6.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540).Name = "BG6";
+            dynamic oval6 = s6.Shapes.AddShape(9, 120, 150, 220, 220); // msoShapeOval = 9
+            oval6.Name = "!!morphshape"; oval6.Fill.ForeColor.RGB = 0x1B2B6B; oval6.Line.Visible = 0;
+            oval6.TextFrame.TextRange.Text = "Morph"; oval6.TextFrame.TextRange.Font.Size = 24; oval6.TextFrame.TextRange.Font.Color.RGB = 0xFFFFFF;
+            oval6.Select(); c.InsertWithApp(app); PumpIdle(1500);
+
+            dynamic s7 = pres.Slides.Add(7, 12);
+            app.ActiveWindow.View.GotoSlide(7);
+            s7.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540).Name = "BG7";
+            dynamic rrect7 = s7.Shapes.AddShape(5, 480, 130, 380, 260); // msoShapeRoundedRectangle = 5
+            rrect7.Name = "!!morphshape"; rrect7.Fill.ForeColor.RGB = 0x1B2B6B; rrect7.Line.Visible = 0;
+            rrect7.TextFrame.TextRange.Text = "Morph"; rrect7.TextFrame.TextRange.Font.Size = 24; rrect7.TextFrame.TextRange.Font.Color.RGB = 0xFFFFFF;
+            rrect7.Select(); c.InsertWithApp(app); PumpIdle(1500);
+            s7.SlideShowTransition.EntryEffect = 3954;
+            s7.SlideShowTransition.Duration = 1.0f;
+
+            string refS6 = Path.Combine(outDir, "refS6.png"), refS7 = Path.Combine(outDir, "refS7.png");
+            s6.Export(refS6, "PNG", 1280, 720);
+            s7.Export(refS7, "PNG", 1280, 720);
+
+            app.ActiveWindow.View.GotoSlide(7);
+            string r6 = c.RecordTransitionWithApp(app, "inplace", 1.0, 30, 720, false);
+            Say("   " + r6);
+            string latest4 = LatestMp4(transDir);
+            string d4 = c.DumpVideoFrames(latest4, Path.Combine(outDir, "t4"), new[] { 0, 8, 15, 22, -1 });
+            Say("   抽帧: " + d4);
+            string[] fr4 = Directory.GetFiles(Path.Combine(outDir, "t4"), "f*.png"); Array.Sort(fr4);
+            if (fr4.Length >= 2)
+            {
+                double dA = ImgDiff(fr4[0], refS6), dB = ImgDiff(fr4[fr4.Length - 1], refS7);
+                Say("   首帧 vs S6差异=" + dA.ToString("0.00") + "  尾帧 vs S7差异=" + dB.ToString("0.00") + "（期望 < 7.5）");
+                if (dA > 7.5 || dB > 7.5) fails++;
+            }
+            else fails++;
+
+            // ===== 测试 5：1080p 默认高清 + 不同底图平滑（验证 1920x1080 H.264 1088 宏块对齐不闪退） =====
+            Say("== 测试 5：1080p 默认高清 + 不同底图平滑 ==");
+            dynamic s8 = MakeGlassSlide(app, pres, c, 8, 120, 140, 320, 180, false, 0x226622);
+            s8.SlideShowTransition.EntryEffect = 3954;
+            s8.SlideShowTransition.Duration = 1.0f;
+            string refS8 = Path.Combine(outDir, "refS8.png");
+            s8.Export(refS8, "PNG", 1920, 1080);
+
+            app.ActiveWindow.View.GotoSlide(8);
+            string r7 = c.RecordTransitionWithApp(app, "inplace", 1.0, 30, 1080, false);
+            Say("   " + r7);
+            if (!r7.StartsWith("OK")) fails++;
+            string latest5 = LatestMp4(transDir);
+            string d5 = c.DumpVideoFrames(latest5, Path.Combine(outDir, "t5"), new[] { 0, -1 });
+            Say("   抽帧: " + d5);
+            if (!d5.Contains("1920x1080")) fails++;
+            string[] fr5 = Directory.GetFiles(Path.Combine(outDir, "t5"), "f*.png"); Array.Sort(fr5);
+            if (fr5.Length >= 2)
+            {
+                double dA = ImgDiff(fr5[0], refS7), dB = ImgDiff(fr5[fr5.Length - 1], refS8);
+                Say("   首帧 vs S7差异=" + dA.ToString("0.00") + "  尾帧 vs S8差异=" + dB.ToString("0.00") + "（期望 < 7.5）");
+                if (dA > 7.5 || dB > 7.5) fails++;
+            }
+            else fails++;
+
+            Say(fails == 0 ? "TRANS PASS" : ("TRANS FAIL x" + fails));
+            return fails == 0 ? 0 : 5;
+        }
+
+        private static string LatestMp4(string dir)
+        {
+            string best = null; DateTime bt = DateTime.MinValue;
+            foreach (var f in Directory.GetFiles(dir, "lg_trans_*.mp4"))
+            {
+                var t = File.GetLastWriteTimeUtc(f);
+                if (t > bt) { bt = t; best = f; }
+            }
+            return best;
+        }
+
+        /* ---------------- 复制防放大 + 圆角防丢失专项测试 ---------------- */
+
+        private static System.Collections.Generic.Dictionary<string, object> ReadGlassTag(dynamic sh)
+        {
+            try
+            {
+                if ((string)sh.Tags["LG_Kind"] != "glass") return null;
+                string raw = (string)sh.Tags["LG_Data"];
+                if (string.IsNullOrEmpty(raw)) return null;
+                return new System.Web.Script.Serialization.JavaScriptSerializer()
+                    .Deserialize<System.Collections.Generic.Dictionary<string, object>>(raw);
+            }
+            catch { return null; }
+        }
+
+        private static int TagInt(System.Collections.Generic.Dictionary<string, object> d, string k, int def = 0)
+        {
+            object v;
+            if (d == null || !d.TryGetValue(k, out v) || v == null) return def;
+            return Convert.ToInt32(v, System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        private static double TagDbl(System.Collections.Generic.Dictionary<string, object> d, string k, double def = 0)
+        {
+            object v;
+            if (d == null || !d.TryGetValue(k, out v) || v == null) return def;
+            return Convert.ToDouble(v, System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        private static double[] TagArr(System.Collections.Generic.Dictionary<string, object> d, string k)
+        {
+            object v;
+            if (d == null || !d.TryGetValue(k, out v) || v == null) return null;
+            var list = v as System.Collections.ArrayList;
+            if (list == null) return null;
+            var res = new double[list.Count];
+            for (int i = 0; i < list.Count; i++)
+                res[i] = Convert.ToDouble(list[i], System.Globalization.CultureInfo.InvariantCulture);
+            return res;
+        }
+
+        private static int CopyBugTest(dynamic app)
+        {
+            string logPath = Path.Combine(Path.GetTempPath(), "lg_addin.log");
+            long logLenBefore = File.Exists(logPath) ? new FileInfo(logPath).Length : 0;
+            int fails = 0;
+            var c = new LiquidGlassAddin.Connect();
+            dynamic pres = NewPres(app);
+            pres.PageSetup.SlideWidth = 960; pres.PageSetup.SlideHeight = 540;
+
+            // ===== 场景 A：不等比拉伸圆角矩形防放大与保圆角 =====
+            Say("== 场景 A：不等比拉伸圆角矩形防放大 + 保圆角 ==");
+            dynamic s1 = pres.Slides.Add(1, 12);
+            app.ActiveWindow.View.GotoSlide(1);
+            s1.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540).Name = "BG1";
+            dynamic r1 = s1.Shapes.AddShape(5, 160, 140, 220, 140);
+            r1.Name = "RR1"; r1.Adjustments[1] = 0.25f;
+            r1.Fill.ForeColor.RGB = 0x1B2B6B; r1.Line.Visible = 0;
+            r1.Select(); c.InsertWithApp(app); PumpIdle(1200);
+
+            dynamic g1 = FindGlass(s1);
+            var inf1 = ReadGlassTag(g1);
+            int lock1 = (int)g1.LockAspectRatio;
+            Say("   初始: LockAspectRatio=" + lock1 + "(期望0) sh=" + TagInt(inf1, "sh") + "(期望4) rr=" + TagDbl(inf1, "rr").ToString("0.0"));
+            if (lock1 != 0 || TagInt(inf1, "sh") != 4) fails++;
+
+            // 宽拉大 1.8x (396)，高缩小 0.7x (98)
+            r1.Width = 396f; r1.Height = 98f;
+            PumpIdle(2500);
+
+            g1 = FindGlass(s1);
+            inf1 = ReadGlassTag(g1);
+            double[] pad1 = TagArr(inf1, "pad");
+            double tw1 = (double)r1.Width, th1 = (double)r1.Height;
+            double gw1 = (double)g1.Width, gh1 = (double)g1.Height;
+            Say("   拉伸后: target=" + tw1.ToString("0.0") + "x" + th1.ToString("0.0")
+                + " glass=" + gw1.ToString("0.0") + "x" + gh1.ToString("0.0")
+                + " sh=" + TagInt(inf1, "sh"));
+            if (Math.Abs(tw1 - 396.0) > 2.0 || Math.Abs(th1 - 98.0) > 2.0) fails++;
+            if (pad1 == null || Math.Abs(gw1 - (tw1 + pad1[0] + pad1[2])) > 2.5 || Math.Abs(gh1 - (th1 + pad1[1] + pad1[3])) > 2.5) fails++;
+            if (TagInt(inf1, "sh") != 4) fails++;
+
+            // ===== 场景 B：跨页粘贴 + tid 撞号自绑防无限放大 =====
+            Say("== 场景 B：跨页粘贴 + tid 自绑防放大 ==");
+            dynamic s2 = pres.Slides.Add(2, 12);
+            app.ActiveWindow.View.GotoSlide(2);
+            dynamic bg2 = s2.Shapes.AddShape(1, 0, 0, 960, 540);
+            bg2.Name = "BG2"; bg2.Fill.ForeColor.RGB = 0x334455; bg2.Line.Visible = 0;
+
+            // 把 s1 的圆角矩形与玻璃一起复制到 s2（Range 需要 ZOrderPosition 索引）
+            s1.Shapes.Range(new int[] { (int)r1.ZOrderPosition, (int)g1.ZOrderPosition }).Copy();
+            s2.Shapes.Paste();
+            PumpIdle(2500);
+
+            // 再额外插入一张故意把 tid 指向自己 ID 的异常玻璃图，验证 WatchTick 安全降级不放大
+            string pngPath = Path.Combine(_root, @"studio\assets\bg-photo.jpg");
+            dynamic rogue = s2.Shapes.AddPicture(pngPath, 0, -1, 100f, 320f, 180f, 110f);
+            rogue.Name = "LiquidGlass";
+            string rawR = (string)g1.Tags["LG_Data"];
+            var js = new System.Web.Script.Serialization.JavaScriptSerializer();
+            var dR = js.Deserialize<System.Collections.Generic.Dictionary<string, object>>(rawR);
+            dR["tid"] = (int)rogue.Id;
+            dR["sid"] = (int)s2.SlideID;
+            dR["rect"] = new double[] { 100.0 + pad1[0], 320.0 + pad1[1], 180.0 - pad1[0] - pad1[2], 110.0 - pad1[1] - pad1[3] };
+            rogue.Tags.Add("LG_Kind", "glass");
+            rogue.Tags.Add("LG_Data", js.Serialize(dR));
+            PumpIdle(2500);
+
+            double rw = (double)rogue.Width, rh = (double)rogue.Height;
+            var infRogue = ReadGlassTag(rogue);
+            Say("   自绑异常玻璃: 尺寸=" + rw.ToString("0.0") + "x" + rh.ToString("0.0") + "(期望180x110) tid=" + TagInt(infRogue, "tid", -1) + "(期望0)");
+            if (Math.Abs(rw - 180.0) > 1.0 || Math.Abs(rh - 110.0) > 1.0 || TagInt(infRogue, "tid", -1) != 0) fails++;
+
+            // 校验 s2 上正常复制的圆角矩形玻璃没变直角且没放大
+            int s2ValidGlass = 0;
+            for (int i = 1; i <= (int)s2.Shapes.Count; i++)
+            {
+                dynamic sh = s2.Shapes[i];
+                if ((int)sh.Id == (int)rogue.Id) continue;
+                var inf2 = ReadGlassTag(sh);
+                if (inf2 == null) continue;
+                Say("   s2 复制玻璃: size=" + ((double)sh.Width).ToString("0.0") + "x" + ((double)sh.Height).ToString("0.0") + " sh=" + TagInt(inf2, "sh"));
+                if (TagInt(inf2, "sh") != 4 || Math.Abs((double)sh.Width - gw1) > 4.0) fails++;
+                s2ValidGlass++;
+            }
+            if (s2ValidGlass != 1) fails++;
+
+            // ===== 场景 C：同页只复制透明圆角矩形目标形状 =====
+            Say("== 场景 C：同页只复制透明圆角矩形目标 ==");
+            app.ActiveWindow.View.GotoSlide(1);
+            r1.Copy();
+            dynamic pasted = s1.Shapes.Paste()[1];
+            pasted.Left = 500f; pasted.Top = 340f;
+            PumpIdle(2500);
+
+            int s1Glasses = 0;
+            for (int i = 1; i <= (int)s1.Shapes.Count; i++)
+            {
+                dynamic sh = s1.Shapes[i];
+                var infC = ReadGlassTag(sh);
+                if (infC == null) continue;
+                double[] rc = TagArr(infC, "rect");
+                Say("   s1 玻璃#" + (++s1Glasses) + ": sh=" + TagInt(infC, "sh") + " card=" + rc[2].ToString("0.0") + "x" + rc[3].ToString("0.0"));
+                if (TagInt(infC, "sh") != 4 || Math.Abs(rc[2] - 396.0) > 2.0 || Math.Abs(rc[3] - 98.0) > 2.0) fails++;
+            }
+            if (s1Glasses != 2) fails++;
+
+            // 检查本次测试期间日志中是否有 recap Shape.Id : Object does not exist.
+            if (File.Exists(logPath))
+            {
+                using (var fs = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    if (fs.Length > logLenBefore)
+                    {
+                        fs.Seek(logLenBefore, SeekOrigin.Begin);
+                        using (var sr = new StreamReader(fs))
+                        {
+                            string tail = sr.ReadToEnd();
+                            if (tail.Contains("Object does not exist"))
+                            {
+                                Say("   !! 日志出现 Object does not exist 异常");
+                                fails++;
+                            }
+                        }
+                    }
+                }
+            }
+
+            Say(fails == 0 ? "COPYBUG PASS" : ("COPYBUG FAIL x" + fails));
+            return fails == 0 ? 0 : 6;
         }
 
         private static int StackTest(dynamic app)
