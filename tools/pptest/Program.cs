@@ -1621,6 +1621,145 @@ namespace pptest
             }
             if (s1Glasses != 2) fails++;
 
+            // ===== 场景 D：跨页只复制玻璃图片 + 移动后底图随新位置更新 =====
+            Say("== 场景 D：跨页只复制玻璃图片 + 移动更新底图 ==");
+            dynamic pres2 = NewPres(app);
+            pres2.PageSetup.SlideWidth = 960; pres2.PageSetup.SlideHeight = 540;
+            dynamic sd1 = pres2.Slides.Add(1, 12);
+            app.ActiveWindow.View.GotoSlide(1);
+            dynamic bgRed = sd1.Shapes.AddShape(1, 0, 0, 960, 540);
+            bgRed.Name = "BG_RED"; bgRed.Fill.ForeColor.RGB = 0x1414DC; bgRed.Line.Visible = 0; // BGR -> RGB(220,20,20)
+            dynamic cardD = sd1.Shapes.AddShape(5, 100, 120, 220, 140);
+            cardD.Name = "CardD"; cardD.Adjustments[1] = 0.22f;
+            cardD.Fill.ForeColor.RGB = 0x222222; cardD.Line.Visible = 0;
+            cardD.Select(); c.InsertWithApp(app); PumpIdle(1500);
+            dynamic gd1 = FindGlass(sd1);
+
+            dynamic sd2 = pres2.Slides.Add(2, 12);
+            app.ActiveWindow.View.GotoSlide(2);
+            dynamic bgBlue = sd2.Shapes.AddShape(1, 0, 0, 960, 540);
+            bgBlue.Name = "BG_BLUE"; bgBlue.Fill.ForeColor.RGB = 0xDC2814; bgBlue.Line.Visible = 0; // BGR -> RGB(20,40,220)
+
+            gd1.Copy();
+            sd2.Shapes.Paste();
+            PumpIdle(3500);
+
+            dynamic gd2 = FindGlass(sd2);
+            var infD2 = gd2 != null ? ReadGlassTag(gd2) : null;
+            int tidD2 = infD2 != null ? TagInt(infD2, "tid", 0) : 0;
+            int shD2 = infD2 != null ? TagInt(infD2, "sh", 0) : 0;
+            int sidD2 = infD2 != null ? TagInt(infD2, "sid", 0) : 0;
+            double[] rcD2 = infD2 != null ? TagArr(infD2, "rect") : null;
+            int[] rgbD2 = rcD2 != null ? SampleSlideCardRgb(sd2, rcD2[0], rcD2[1], rcD2[2], rcD2[3], "d_paste_blue") : new int[] { 0, 0, 0 };
+            Say("   跨页单粘玻璃: tid=" + tidD2 + " sh=" + shD2 + " sid=" + sidD2 + "/" + (int)sd2.SlideID
+                + " RGB=(" + rgbD2[0] + "," + rgbD2[1] + "," + rgbD2[2] + ")");
+            if (tidD2 <= 0 || shD2 != 4 || sidD2 != (int)sd2.SlideID || rgbD2[2] <= rgbD2[0] + 60) fails++;
+
+            // 在 sd2 右侧加绿色块并置底，把复制过来的玻璃挪到绿块上
+            dynamic bgGreen = sd2.Shapes.AddShape(1, 520, 80, 380, 380);
+            bgGreen.Name = "BG_GREEN"; bgGreen.Fill.ForeColor.RGB = 0x1EC814; bgGreen.Line.Visible = 0; // BGR -> RGB(20,200,30)
+            while ((int)bgGreen.ZOrderPosition > 2) bgGreen.ZOrder(3);
+            dynamic tgtD2 = null;
+            for (int i = 1; i <= (int)sd2.Shapes.Count; i++)
+                if ((int)sd2.Shapes[i].Id == tidD2) { tgtD2 = sd2.Shapes[i]; break; }
+            if (tgtD2 != null) { tgtD2.Left = 580f; tgtD2.Top = 150f; }
+            PumpIdle(3500);
+
+            gd2 = null;
+            for (int i = 1; i <= (int)sd2.Shapes.Count; i++)
+            {
+                var infTmp = ReadGlassTag(sd2.Shapes[i]);
+                if (infTmp != null && TagInt(infTmp, "tid", 0) == tidD2) { gd2 = sd2.Shapes[i]; infD2 = infTmp; break; }
+            }
+            rcD2 = infD2 != null ? TagArr(infD2, "rect") : null;
+            int[] rgbD2Move = rcD2 != null ? SampleSlideCardRgb(sd2, rcD2[0], rcD2[1], rcD2[2], rcD2[3], "d_move_green") : new int[] { 0, 0, 0 };
+            Say("   挪到绿块后: RGB=(" + rgbD2Move[0] + "," + rgbD2Move[1] + "," + rgbD2Move[2] + ")");
+            if (rgbD2Move[1] <= rgbD2Move[2] + 40 || rgbD2Move[1] <= rgbD2Move[0] + 40) fails++;
+
+            // ===== 场景 E：跨页同时复制玻璃+目标到不同颜色背景 =====
+            Say("== 场景 E：跨页复制玻璃+目标立刻更新为新背景 ==");
+            app.ActiveWindow.View.GotoSlide(1);
+            sd1.Shapes.Range(new int[] { (int)cardD.ZOrderPosition, (int)gd1.ZOrderPosition }).Copy();
+            app.ActiveWindow.View.GotoSlide(2);
+            sd2.Shapes.Paste();
+            PumpIdle(3500);
+            dynamic ge2 = null;
+            for (int i = 1; i <= (int)sd2.Shapes.Count; i++)
+            {
+                var infTmp = ReadGlassTag(sd2.Shapes[i]);
+                if (infTmp != null && TagInt(infTmp, "tid", 0) != tidD2) { ge2 = sd2.Shapes[i]; break; }
+            }
+            var infE2 = ge2 != null ? ReadGlassTag(ge2) : null;
+            double[] rcE2 = infE2 != null ? TagArr(infE2, "rect") : null;
+            int[] rgbE2 = rcE2 != null ? SampleSlideCardRgb(sd2, rcE2[0], rcE2[1], rcE2[2], rcE2[3], "e_both_blue") : new int[] { 0, 0, 0 };
+            Say("   跨页双粘: RGB=(" + rgbE2[0] + "," + rgbE2[1] + "," + rgbE2[2] + ")");
+            if (infE2 == null || TagInt(infE2, "tid", 0) <= 0 || rgbE2[2] <= rgbE2[0] + 60) fails++;
+
+            // ===== 场景 F：同页复制（只复制玻璃 / 只复制透明目标）+ 背景改色 =====
+            Say("== 场景 F：同页复制跨色移动 + 背景改色 ==");
+            dynamic sd3 = pres2.Slides.Add(3, 12);
+            app.ActiveWindow.View.GotoSlide(3);
+            dynamic fRed = sd3.Shapes.AddShape(1, 0, 0, 480, 540);
+            fRed.Name = "F_RED"; fRed.Fill.ForeColor.RGB = 0x1414DC; fRed.Line.Visible = 0;
+            dynamic fGreen = sd3.Shapes.AddShape(1, 480, 0, 480, 540);
+            fGreen.Name = "F_GREEN"; fGreen.Fill.ForeColor.RGB = 0x1EC814; fGreen.Line.Visible = 0;
+
+            dynamic cardF = sd3.Shapes.AddShape(5, 80, 140, 200, 120);
+            cardF.Name = "CardF"; cardF.Adjustments[1] = 0.20f;
+            cardF.Fill.ForeColor.RGB = 0x222222; cardF.Line.Visible = 0;
+            cardF.Select(); c.InsertWithApp(app); PumpIdle(1500);
+            dynamic gf1 = FindGlass(sd3);
+            int gf1Tid = TagInt(ReadGlassTag(gf1), "tid", 0);
+
+            // F1: 同页只复制玻璃图片，挪到右半绿区
+            gf1.Copy();
+            dynamic pfGlass = sd3.Shapes.Paste()[1];
+            pfGlass.Left = 560f; pfGlass.Top = 100f;
+            PumpIdle(3500);
+            dynamic gfCopy = null;
+            for (int i = 1; i <= (int)sd3.Shapes.Count; i++)
+            {
+                var infTmp = ReadGlassTag(sd3.Shapes[i]);
+                if (infTmp != null && TagInt(infTmp, "tid", 0) != gf1Tid) { gfCopy = sd3.Shapes[i]; break; }
+            }
+            var infF1 = gfCopy != null ? ReadGlassTag(gfCopy) : null;
+            double[] rcF1 = infF1 != null ? TagArr(infF1, "rect") : null;
+            int[] rgbF1 = rcF1 != null ? SampleSlideCardRgb(sd3, rcF1[0], rcF1[1], rcF1[2], rcF1[3], "f1_glass_green") : new int[] { 0, 0, 0 };
+            Say("   F1 同页只粘玻璃移至绿区: RGB=(" + rgbF1[0] + "," + rgbF1[1] + "," + rgbF1[2] + ")");
+            if (infF1 == null || TagInt(infF1, "tid", 0) <= 0 || rgbF1[1] <= rgbF1[0] + 40 || rgbF1[1] <= rgbF1[2] + 40) fails++;
+
+            // F2: 同页只复制透明目标，挪到右半绿区下方
+            cardF.Copy();
+            dynamic pfTgt = sd3.Shapes.Paste()[1];
+            pfTgt.Left = 560f; pfTgt.Top = 300f;
+            PumpIdle(3500);
+            dynamic gfTgtCopy = null;
+            for (int i = 1; i <= (int)sd3.Shapes.Count; i++)
+            {
+                var infTmp = ReadGlassTag(sd3.Shapes[i]);
+                if (infTmp != null && TagInt(infTmp, "tid", 0) == (int)pfTgt.Id) { gfTgtCopy = sd3.Shapes[i]; break; }
+            }
+            var infF2 = gfTgtCopy != null ? ReadGlassTag(gfTgtCopy) : null;
+            double[] rcF2 = infF2 != null ? TagArr(infF2, "rect") : null;
+            int[] rgbF2 = rcF2 != null ? SampleSlideCardRgb(sd3, rcF2[0], rcF2[1], rcF2[2], rcF2[3], "f2_tgt_green") : new int[] { 0, 0, 0 };
+            Say("   F2 同页只粘目标移至绿区: RGB=(" + rgbF2[0] + "," + rgbF2[1] + "," + rgbF2[2] + ")");
+            if (infF2 == null || rgbF2[1] <= rgbF2[0] + 40 || rgbF2[1] <= rgbF2[2] + 40) fails++;
+
+            // F3: 把右半绿背景改色为黄色 (RGB 230,220,20 -> BGR 0x14DCE6)
+            fGreen.Fill.ForeColor.RGB = 0x14DCE6;
+            PumpIdle(3500);
+            gfTgtCopy = null;
+            for (int i = 1; i <= (int)sd3.Shapes.Count; i++)
+            {
+                var infTmp = ReadGlassTag(sd3.Shapes[i]);
+                if (infTmp != null && TagInt(infTmp, "tid", 0) == (int)pfTgt.Id) { gfTgtCopy = sd3.Shapes[i]; break; }
+            }
+            infF2 = gfTgtCopy != null ? ReadGlassTag(gfTgtCopy) : null;
+            rcF2 = infF2 != null ? TagArr(infF2, "rect") : null;
+            int[] rgbF3 = rcF2 != null ? SampleSlideCardRgb(sd3, rcF2[0], rcF2[1], rcF2[2], rcF2[3], "f3_recolor_yellow") : new int[] { 0, 0, 0 };
+            Say("   F3 背景改黄后: RGB=(" + rgbF3[0] + "," + rgbF3[1] + "," + rgbF3[2] + ")");
+            if (rgbF3[0] <= 150 || rgbF3[1] <= 150 || rgbF3[2] >= 100) fails++;
+
             // 检查本次测试期间日志中是否有 recap Shape.Id : Object does not exist.
             if (File.Exists(logPath))
             {
@@ -1644,6 +1783,28 @@ namespace pptest
 
             Say(fails == 0 ? "COPYBUG PASS" : ("COPYBUG FAIL x" + fails));
             return fails == 0 ? 0 : 6;
+        }
+
+        private static int[] SampleSlideCardRgb(dynamic slide, double l, double t, double w, double h, string tag)
+        {
+            string png = Path.Combine(_out, "sample_" + tag + ".png");
+            slide.Export(png, "PNG", 960, 540);
+            using (var bmp = new Bitmap(png))
+            {
+                int x0 = Math.Max(0, (int)Math.Round(l + w * 0.25));
+                int y0 = Math.Max(0, (int)Math.Round(t + h * 0.25));
+                int x1 = Math.Min(bmp.Width - 1, (int)Math.Round(l + w * 0.75));
+                int y1 = Math.Min(bmp.Height - 1, (int)Math.Round(t + h * 0.75));
+                long sr = 0, sg = 0, sb = 0, cnt = 0;
+                for (int y = y0; y <= y1; y += 3)
+                    for (int x = x0; x <= x1; x += 3)
+                    {
+                        Color col = bmp.GetPixel(x, y);
+                        sr += col.R; sg += col.G; sb += col.B; cnt++;
+                    }
+                if (cnt == 0) return new int[] { 0, 0, 0 };
+                return new int[] { (int)(sr / cnt), (int)(sg / cnt), (int)(sb / cnt) };
+            }
         }
 
         private static int StackTest(dynamic app)

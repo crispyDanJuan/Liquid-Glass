@@ -349,7 +349,7 @@ namespace LiquidGlassAddin
       <button id=""LGRecAnim"" label=""录制动画"" size=""large"" imageMso=""AnimationCustom""
               onAction=""OnRecordAnim"" screentip=""把单页玻璃动画录成视频（支持读取 PPT 动画）""
               supertip=""支持直接读取你在 PowerPoint 动画选项卡里设好的飞入、淡入、路径、旋转等动画，也支持快速直线/曲线设置，逐帧算好折射并合成视频。""/>
-      <button id=""LGRecTrans"" label=""页面切换"" size=""large"" imageMso=""TransitionsGallery""
+      <button id=""LGRecTrans"" label=""页面切换"" size=""large"" imageMso=""AnimationTransitionGallery""
               onAction=""OnRecordTransition"" screentip=""处理跨页「平滑」或其他页面切换时的液态玻璃效果""
               supertip=""解决平滑切换时玻璃重影与穿帮问题，并支持底图同步做平滑、推进、擦除等任意原生切换；可选放本页开场或自动过渡页，删掉即自动还原。""/>
       <button id=""LGAnimHelp"" label=""说明"" imageMso=""Help"" onAction=""OnAnimHelp""/>
@@ -1077,11 +1077,33 @@ namespace LiquidGlassAddin
                 int curSlideId = 0;
                 try { curSlideId = (int)slide.SlideID; } catch { }
 
+                // 先收集当前页已被其它玻璃合法认领的目标，防止 FindShapeByRect 抢走别家形状
+                var claimedTargets = new HashSet<int>();
+                for (int i = 1; i <= n; i++)
+                {
+                    var inf0 = glassInfoAt[i];
+                    if (inf0 == null || inf0.TargetId == 0 || inf0.TargetId == idAt[i]) continue;
+                    dynamic t0;
+                    if (!shapeById.TryGetValue(inf0.TargetId, out t0)) continue;
+                    try
+                    {
+                        double gL0 = (double)shapes[i].Left, gT0 = (double)shapes[i].Top;
+                        double gW0 = (double)shapes[i].Width, gH0 = (double)shapes[i].Height;
+                        double cL0 = gL0 + inf0.PadL, cT0 = gT0 + inf0.PadT;
+                        double cW0 = Math.Max(4.0, gW0 - inf0.PadL - inf0.PadR);
+                        double cH0 = Math.Max(4.0, gH0 - inf0.PadT - inf0.PadB);
+                        if (IsValidGlassTarget(t0, idAt[i], curSlideId, inf0, cL0, cT0, cW0, cH0))
+                            claimedTargets.Add(inf0.TargetId);
+                    }
+                    catch { }
+                }
+
                 for (int i = 1; i <= n; i++)                 // ③ 跟随：形状动玻璃动，玻璃动形状动
                 {
                     dynamic sh = shapes[i];
                     var info = glassInfoAt[i];
                     if (info == null || info.TargetId == 0) continue;
+                    int oldSlideId = info.SlideId;
 
                     double gL, gT, gW, gH;
                     try { gL = (double)sh.Left; gT = (double)sh.Top; gW = (double)sh.Width; gH = (double)sh.Height; }
@@ -1100,7 +1122,7 @@ namespace LiquidGlassAddin
 
                     if (target == null)
                     {
-                        dynamic alt = FindShapeByRect(slide, cL, cT, cW, cH);
+                        dynamic alt = FindShapeByRect(slide, cL, cT, cW, cH, claimedTargets);
                         if (alt != null && IsValidGlassTarget(alt, idAt[i], curSlideId, null, cL, cT, cW, cH))
                         {
                             info.TargetId = (int)alt.Id;
@@ -1109,8 +1131,31 @@ namespace LiquidGlassAddin
                             if (TryGeometry(alt, cW, cH, out nrAlt, out nscAlt)) { info.RadiusPt = nrAlt; info.ShapeCode = nscAlt; }
                             try { if (curSlideId != 0) alt.Tags.Add("LG_OwnerKey", curSlideId + ":" + info.TargetId); } catch { }
                             WriteInfo(sh, info);
+                            claimedTargets.Add(info.TargetId);
+                            if (oldSlideId != 0 && curSlideId != 0 && oldSlideId != curSlideId && !_repairRebuild.Contains(idAt[i]))
+                                _repairRebuild.Add(idAt[i]);
                             Log("re-adopt glass " + idAt[i] + " -> " + info.TargetId);
                             target = alt;
+                        }
+                        else if (oldSlideId != 0 && curSlideId != 0 && oldSlideId != curSlideId &&
+                                 !_dupDone.Contains(idAt[i]))
+                        {
+                            // 跨页只复制了玻璃图片：在新页自动补出透明目标形状并立即排队重截新背景
+                            dynamic synth = SynthesizeTargetForCrossSlideGlass(slide, sh, info, curSlideId, cL, cT, cW, cH);
+                            if (synth != null)
+                            {
+                                _dupDone.Add(idAt[i]);
+                                claimedTargets.Add(info.TargetId);
+                                if (!_repairRebuild.Contains(idAt[i])) _repairRebuild.Add(idAt[i]);
+                                target = synth;
+                            }
+                            else
+                            {
+                                info.TargetId = 0; info.SlideId = curSlideId; info.BgN = -1; info.BgSig = 0;
+                                WriteInfo(sh, info);
+                                Log("orphan glass " + idAt[i] + " -> 静态图");
+                                continue;
+                            }
                         }
                         else
                         {
@@ -1125,6 +1170,18 @@ namespace LiquidGlassAddin
                         info.SlideId = curSlideId;
                         try { target.Tags.Add("LG_OwnerKey", curSlideId + ":" + info.TargetId); } catch { }
                         WriteInfo(sh, info);
+                        if (oldSlideId != 0)
+                        {
+                            bool tMoved = false;
+                            try
+                            {
+                                tMoved = Moved((double)target.Left, (double)target.Top, (double)target.Width, (double)target.Height,
+                                               info.Left, info.Top, info.Width, info.Height);
+                            }
+                            catch { }
+                            if (!tMoved && !_repairRebuild.Contains(idAt[i]))
+                                _repairRebuild.Add(idAt[i]);
+                        }
                     }
 
                     double tL, tT, tW, tH;
@@ -1216,7 +1273,7 @@ namespace LiquidGlassAddin
 
                 // 复制粘贴修好配对之后，重新截一次背景、按原参数重做玻璃：
                 // 复制出来的图片里烤的是"原来那块底"，不重做的话底永远不变
-                if (_repairRebuild.Count > 0)
+                if (!mouseDown && _repairRebuild.Count > 0)
                 {
                     var list = new List<dynamic>();
                     foreach (int id in _repairRebuild)
@@ -1815,8 +1872,9 @@ namespace LiquidGlassAddin
 
                 bool wasSelected = IsShapeSelected(j.OldGlassId);
                 int oldZ = ZOf(old);
-                string oldPng = null;
+                string oldPng = null, oldOriginId = null;
                 try { var oi = ReadInfo(old); if (oi != null) oldPng = oi.Png; } catch { }
+                try { oldOriginId = Convert.ToString(old.Tags["LG_OriginId"]); } catch { }
 
                 bool keptNewPng = false;
                 try
@@ -1854,6 +1912,7 @@ namespace LiquidGlassAddin
                     };
                     pic.Tags.Add("LG_Kind", "glass");
                     pic.Tags.Add("LG_Data", Json.Write(info));
+                    if (!string.IsNullOrEmpty(oldOriginId)) { try { pic.Tags.Add("LG_OriginId", oldOriginId); } catch { } }
                     keptNewPng = true;
 
                     if (wasSelected) { try { pic.Select(); } catch { } }
@@ -3313,10 +3372,15 @@ namespace LiquidGlassAddin
                     double w = fi.Width + fi.PadL + fi.PadR, h = fi.Height + fi.PadT + fi.PadB;
                     if (w < 1 || h < 1) { l = (double)g.Left; t = (double)g.Top; w = (double)g.Width; h = (double)g.Height; }
 
+                    string oldOriginId = null;
+                    try { oldOriginId = Convert.ToString(g.Tags["LG_OriginId"]); } catch { }
+
                     dynamic pic = slide.Shapes.AddPicture(j.Png, 0, -1, l, t, w, h);
+                    try { pic.LockAspectRatio = 0; } catch { }
                     pic.Name = "LiquidGlass";
                     j.Info.Png = j.Png;
                     try { WriteInfo(pic, j.Info); } catch (Exception ex) { Log("live tag " + ex.Message); }
+                    if (!string.IsNullOrEmpty(oldOriginId)) { try { pic.Tags.Add("LG_OriginId", oldOriginId); } catch { } }
                     // 同步最新参数到目标形状 Tag，确保复制粘贴后沿用最新效果
                     if (j.Info != null && j.Info.TargetId != 0 && j.Info.Params != null)
                     {
@@ -3894,6 +3958,16 @@ namespace LiquidGlassAddin
             long h = 17;
             try
             {
+                try
+                {
+                    int fmb = 0; try { fmb = (int)slide.FollowMasterBackground; } catch { }
+                    int bft = 0; try { bft = (int)slide.Background.Fill.Type; } catch { }
+                    int bfc = 0; try { bfc = (int)slide.Background.Fill.ForeColor.RGB; } catch { }
+                    h = unchecked((h * 31 + fmb) & MASK);
+                    h = unchecked((h * 31 + bft) & MASK);
+                    h = unchecked((h * 31 + bfc) & MASK);
+                }
+                catch { }
                 dynamic shapes = slide.Shapes;
                 int z = Math.Min(glassZ - 1, (int)shapes.Count);
                 for (int i = 1; i <= z; i++)
@@ -3902,11 +3976,18 @@ namespace LiquidGlassAddin
                     if (IsGlass(s)) continue;
                     int id = 0; try { id = (int)s.Id; } catch { }
                     if (ownTargetId != 0 && id == ownTargetId) continue;
+                    int fv = 0, ft = 0, fc = 0;
+                    try { fv = (int)s.Fill.Visible; } catch { }
+                    try { ft = (int)s.Fill.Type; } catch { }
+                    try { fc = (int)s.Fill.ForeColor.RGB; } catch { }
                     h = unchecked((h * 31 + id) & MASK);
                     h = unchecked((h * 31 + (long)Math.Round((double)s.Left * 4)) & MASK);
                     h = unchecked((h * 31 + (long)Math.Round((double)s.Top * 4)) & MASK);
                     h = unchecked((h * 31 + (long)Math.Round((double)s.Width * 4)) & MASK);
                     h = unchecked((h * 31 + (long)Math.Round((double)s.Height * 4)) & MASK);
+                    h = unchecked((h * 31 + fv) & MASK);
+                    h = unchecked((h * 31 + ft) & MASK);
+                    h = unchecked((h * 31 + fc) & MASK);
                 }
             }
             catch { }
@@ -4470,6 +4551,10 @@ namespace LiquidGlassAddin
                 if (!hasApplied) return false;
                 try
                 {
+                    string ownerKey = "";
+                    try { ownerKey = Convert.ToString(target.Tags["LG_OwnerKey"]); } catch { }
+                    if (string.Equals(ownerKey, info.SlideId + ":" + info.TargetId, StringComparison.Ordinal))
+                        return true;
                     double[] tr = { (double)target.Left, (double)target.Top, (double)target.Width, (double)target.Height };
                     double[] gc = { gCardL, gCardT, gCardW, gCardH };
                     return NearRect(tr, gc);
@@ -4499,6 +4584,11 @@ namespace LiquidGlassAddin
         /// <summary>按矩形找形状（排除玻璃及动画产物，优先匹配已带 LG_Applied 的目标）：复制整页 / 撤销重做之后，用位置把玻璃重新认回它的形状。</summary>
         internal static dynamic FindShapeByRect(dynamic slide, double l, double t, double w, double h)
         {
+            return FindShapeByRect(slide, l, t, w, h, null);
+        }
+
+        internal static dynamic FindShapeByRect(dynamic slide, double l, double t, double w, double h, HashSet<int> excludeIds)
+        {
             if (slide == null || w <= 0 || h <= 0) return null;
             dynamic fallback = null;
             try
@@ -4508,13 +4598,21 @@ namespace LiquidGlassAddin
                 {
                     dynamic s = shapes[i];
                     if (IsGlass(s) || IsAnimArtifact(s)) continue;
+                    int sid = 0; try { sid = (int)s.Id; } catch { }
+                    if (excludeIds != null && sid != 0 && excludeIds.Contains(sid)) continue;
                     try
                     {
-                        if (!Moved((double)s.Left, (double)s.Top, (double)s.Width, (double)s.Height, l, t, w, h))
+                        double sl = (double)s.Left, st = (double)s.Top, sw = (double)s.Width, sh = (double)s.Height;
+                        bool ap = false;
+                        try { ap = Convert.ToString(s.Tags["LG_Applied"]) == "1"; } catch { }
+                        if (ap)
                         {
-                            bool ap = false;
-                            try { ap = Convert.ToString(s.Tags["LG_Applied"]) == "1"; } catch { }
-                            if (ap) return s;
+                            if (Math.Abs(sl - l) <= 4.0 && Math.Abs(st - t) <= 4.0 &&
+                                Math.Abs(sw - w) <= 4.0 && Math.Abs(sh - h) <= 4.0)
+                                return s;
+                        }
+                        else if (NearRect(new double[] { sl, st, sw, sh }, l, t, w, h))
+                        {
                             if (fallback == null) fallback = s;
                         }
                     }
@@ -4523,6 +4621,107 @@ namespace LiquidGlassAddin
             }
             catch { }
             return fallback;
+        }
+
+        /// <summary>跨页只复制玻璃图片时，在新页自动补出一份透明可点击的目标形状（零剪贴板操作）。</summary>
+        private static dynamic SynthesizeTargetForCrossSlideGlass(dynamic slide, dynamic glassPic, GlassInfo info,
+            int curSlideId, double cL, double cT, double cW, double cH)
+        {
+            if (slide == null || glassPic == null || info == null || cW < 2 || cH < 2) return null;
+            try
+            {
+                dynamic origTarget = null;
+                if (info.SlideId != 0 && info.TargetId != 0 && _app != null)
+                {
+                    try
+                    {
+                        dynamic srcSlide = _app.ActivePresentation.Slides.FindBySlideID(info.SlideId);
+                        if (srcSlide != null) origTarget = FindShapeById(srcSlide, info.TargetId);
+                    }
+                    catch { }
+                }
+
+                int autoType = 1;
+                if (info.ShapeCode == 1) autoType = 9;        // msoShapeOval
+                else if (info.ShapeCode == 2) autoType = 7;   // msoShapeIsoscelesTriangle
+                else if (info.ShapeCode == 3 || info.ShapeCode == 4) autoType = 5; // msoShapeRoundedRectangle
+
+                int origType = 0;
+                if (origTarget != null)
+                {
+                    try
+                    {
+                        origType = (int)origTarget.AutoShapeType;
+                        if (origType > 0 && origType != -2) autoType = origType;
+                    }
+                    catch { }
+                }
+
+                dynamic nt = slide.Shapes.AddShape(autoType, (float)cL, (float)cT, (float)cW, (float)cH);
+                try
+                {
+                    if (origTarget != null && autoType == origType)
+                        nt.Adjustments[1] = (float)origTarget.Adjustments[1];
+                    else if (info.ShapeCode == 3)
+                        nt.Adjustments[1] = 0.5f;
+                    else if (info.ShapeCode == 4 && info.RadiusPt >= 0)
+                        nt.Adjustments[1] = (float)Math.Max(0.0, Math.Min(0.5, info.RadiusPt / Math.Max(1.0, Math.Min(cW, cH))));
+                }
+                catch { }
+
+                if (origTarget != null)
+                {
+                    try
+                    {
+                        if ((int)origTarget.HasTextFrame != 0 && (int)origTarget.TextFrame.HasText != 0)
+                        {
+                            nt.TextFrame.TextRange.Text = (string)origTarget.TextFrame.TextRange.Text;
+                            try { nt.TextFrame.TextRange.Font.Name = origTarget.TextFrame.TextRange.Font.Name; } catch { }
+                            try { nt.TextFrame.TextRange.Font.Size = origTarget.TextFrame.TextRange.Font.Size; } catch { }
+                            try { nt.TextFrame.TextRange.Font.Bold = origTarget.TextFrame.TextRange.Font.Bold; } catch { }
+                            try { nt.TextFrame.TextRange.Font.Italic = origTarget.TextFrame.TextRange.Font.Italic; } catch { }
+                            try { nt.TextFrame.TextRange.Font.Color.RGB = origTarget.TextFrame.TextRange.Font.Color.RGB; } catch { }
+                            try { nt.TextFrame.TextRange.ParagraphFormat.Alignment = origTarget.TextFrame.TextRange.ParagraphFormat.Alignment; } catch { }
+                        }
+                    }
+                    catch { }
+                }
+
+                ApplyTargetLook(nt);
+                int ntId = (int)nt.Id;
+                try { nt.Tags.Add("LG_Applied", "1"); } catch { }
+                try { nt.Tags.Add("LG_OwnerKey", curSlideId + ":" + ntId); } catch { }
+                try { if (info.Params != null) nt.Tags.Add("LG_Params", Json.Write(info.Params.ToDict())); } catch { }
+                try { if (info.Fill != null) nt.Tags.Add("LG_Fill", Json.Write(info.Fill)); } catch { }
+
+                string oid = "";
+                try { oid = Convert.ToString(glassPic.Tags["LG_OriginId"]); } catch { }
+                if (string.IsNullOrEmpty(oid) && origTarget != null)
+                {
+                    try { oid = Convert.ToString(origTarget.Tags["LG_OriginId"]); } catch { }
+                }
+                if (string.IsNullOrEmpty(oid)) oid = Guid.NewGuid().ToString("N");
+                try { nt.Tags.Add("LG_OriginId", oid); } catch { }
+                try { glassPic.Tags.Add("LG_OriginId", oid); } catch { }
+
+                int gz = ZOf(glassPic);
+                if (gz > 0) SetZ(nt, gz + 1);
+
+                info.TargetId = ntId;
+                info.SlideId = curSlideId;
+                info.Left = cL; info.Top = cT; info.Width = cW; info.Height = cH;
+                double nrS; int nscS;
+                if (TryGeometry(nt, cW, cH, out nrS, out nscS)) { info.RadiusPt = nrS; info.ShapeCode = nscS; }
+                WriteInfo(glassPic, info);
+
+                Log("cross-slide synthesize target " + ntId + " for glass " + (int)glassPic.Id);
+                return nt;
+            }
+            catch (Exception ex)
+            {
+                Log("cross-slide synthesize target err: " + ex.Message);
+                return null;
+            }
         }
 
         /// <summary>

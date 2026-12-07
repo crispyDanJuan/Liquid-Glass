@@ -1,11 +1,11 @@
 ﻿param(
-    [string]$Version = "4.0",
+    [string]$Version = "5.0",
     [string]$Prefix  = "LiquidGlassv"
 )
 
 # 打一个可直接发给别人 / 上传 GitHub Release 的发行包：
-#   dist\LiquidGlassv4.0\        解压即用（双击 安装.bat）
-#   dist\LiquidGlassv4.0.zip     直接发给别人或上传 GitHub
+#   dist\LiquidGlassv5.0\        解压即用（双击 安装.bat）
+#   dist\LiquidGlassv5.0.zip     直接发给别人或上传 GitHub
 # 只带运行必需的文件：dll + 渲染页 + 渲染引擎 + 安装/卸载脚本 + 说明。
 
 $ErrorActionPreference = "Stop"
