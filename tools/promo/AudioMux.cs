@@ -72,7 +72,8 @@ namespace LiquidGlassPromo
             [PreserveSig] int GetPresentationAttribute(int dwStreamIndex, [In] ref Guid guidAttribute, IntPtr pvarAttribute);
         }
 
-        public static FlacAudioData DecodeAudio(string path, int videoFps)
+        public static FlacAudioData DecodeAudio(string path, int videoFps,
+            double startSec = 0.0, double maxDurSec = 0.0, double fadeInSec = 0.0, double fadeOutSec = 0.0)
         {
             Mf.EnsureStartup(true);
             IAudioSourceReader reader = null;
@@ -136,6 +137,56 @@ namespace LiquidGlassPromo
 
                 byte[] pcmBytes = ms.ToArray();
                 int bytesPerSampleFrame = Math.Max(1, ch * (bits / 8));
+                if (startSec > 0.0 || maxDurSec > 0.0)
+                {
+                    int startByte = Math.Max(0, (int)Math.Round(startSec * sr) * bytesPerSampleFrame);
+                    startByte = Math.Min(pcmBytes.Length, startByte - (startByte % bytesPerSampleFrame));
+                    int maxBytes = maxDurSec > 0.0 ? (int)Math.Round(maxDurSec * sr) * bytesPerSampleFrame : (pcmBytes.Length - startByte);
+                    maxBytes = Math.Max(0, Math.Min(pcmBytes.Length - startByte, maxBytes - (maxBytes % bytesPerSampleFrame)));
+                    var sliced = new byte[maxBytes];
+                    if (maxBytes > 0) Buffer.BlockCopy(pcmBytes, startByte, sliced, 0, maxBytes);
+                    pcmBytes = sliced;
+                }
+                int totalSampleFrames = pcmBytes.Length / bytesPerSampleFrame;
+                if (fadeInSec > 0.0 && totalSampleFrames > 0)
+                {
+                    int fadeInSamples = Math.Min(totalSampleFrames, (int)Math.Round(fadeInSec * sr));
+                    for (int s = 0; s < fadeInSamples; s++)
+                    {
+                        double g = (double)s / Math.Max(1, fadeInSamples);
+                        g = g * g * (3.0 - 2.0 * g);
+                        int off = s * bytesPerSampleFrame;
+                        for (int c = 0; c < ch; c++)
+                        {
+                            int o = off + c * 2;
+                            if (o + 1 >= pcmBytes.Length) break;
+                            short v = (short)(pcmBytes[o] | (pcmBytes[o + 1] << 8));
+                            short nv = (short)Math.Round(v * g);
+                            pcmBytes[o] = (byte)(nv & 0xFF);
+                            pcmBytes[o + 1] = (byte)((nv >> 8) & 0xFF);
+                        }
+                    }
+                }
+                if (fadeOutSec > 0.0 && totalSampleFrames > 0)
+                {
+                    int fadeOutSamples = Math.Min(totalSampleFrames, (int)Math.Round(fadeOutSec * sr));
+                    int startFade = totalSampleFrames - fadeOutSamples;
+                    for (int s = startFade; s < totalSampleFrames; s++)
+                    {
+                        double g = 1.0 - (double)(s - startFade) / Math.Max(1, fadeOutSamples);
+                        g = g * g * (3.0 - 2.0 * g);
+                        int off = s * bytesPerSampleFrame;
+                        for (int c = 0; c < ch; c++)
+                        {
+                            int o = off + c * 2;
+                            if (o + 1 >= pcmBytes.Length) break;
+                            short v = (short)(pcmBytes[o] | (pcmBytes[o + 1] << 8));
+                            short nv = (short)Math.Round(v * g);
+                            pcmBytes[o] = (byte)(nv & 0xFF);
+                            pcmBytes[o + 1] = (byte)((nv >> 8) & 0xFF);
+                        }
+                    }
+                }
                 double durSec = (double)pcmBytes.Length / ((double)sr * bytesPerSampleFrame);
 
                 int nFrames = Math.Max(1, (int)Math.Ceiling(durSec * videoFps));

@@ -33,18 +33,37 @@ namespace LiquidGlassPromo
         private const int V_BITRATE = 16000000;
         private const int A_BITRATE_BPS = 24000; // 192 kbps AAC
 
-        private const string DefaultFlac =
-            @"C:\Users\Dai\.gemini\antigravity\brain\ef1858b0-2cb2-4f1b-a57c-134ca47d2e53\.user_uploaded\uploaded_media_1796642532381.flac";
+        private const string DefaultBgm = @"F:\我的文件\歌曲\高级歌曲\Intro - The xx.flac";
+        private const double TargetDurationSec = 79.0;
 
-        private static readonly double[] SceneStarts = { 0.0, 3.5, 7.0, 10.5, 14.0, 21.0, 27.5, 34.5, 41.5 };
-        private static readonly double[] KeyframeTimes = {
-            1.8, 5.2, 8.8, 12.8,
-            18.2, 21.8, 24.5, 28.4,
-            31.5, 36.8, 40.3, 44.5
+        // 11 幕精准时间轴（与 Intro - The xx 鼓点 22s / 合成器 38s / 高潮 66-78s 对齐）
+        private static readonly double[] SceneStarts = {
+            0.0,   // 1: Kinetic Opener (v5.1)
+            4.2,   // 2: 教学 01 · 一键应用玻璃
+            9.8,   // 3: 教学 02 · 拖动、Ctrl+C/V 复制 & 打字不打断/不丢选区
+            16.0,  // 4: 教学 02 · 16 项光影参数面板
+            22.0,  // 5: 九种材质 Bento (22s 鼓点切入)
+            29.5,  // 6: 教学 03 · 录制 PPT 动画 & 多段零重影接棒
+            38.0,  // 7: v5.1 新功能 · 改动画窗格点「更新视频」(38s 音轨推进)
+            46.5,  // 8: v5.1 新功能 · 点「删除视频」无损恢复原玻璃
+            54.0,  // 9: 教学 04 · 页面切换 Morph + 节奏三连拍
+            65.0,  // 10: 跨机免插件放映 + v5.1 双版本对比 & 安装教学
+            73.0   // 11: Keynote Finale (v5.1)
         };
 
-        // 共享原生 Ribbon 按钮坐标，确保鼠标点击严丝合缝
-        private static readonly float[] RibbonBtnXs = { 160f, 250f, 340f, 455f, 575f, 675f, 805f, 905f };
+        private static readonly double[] KeyframeTimes = {
+            2.1, 7.3, 13.5, 19.6,
+            26.2, 34.5, 42.6, 50.8,
+            58.2, 62.5, 70.2, 75.5
+        };
+
+        // 共享 v5.1 原生 Ribbon 10 键坐标，确保鼠标点击严丝合缝
+        private static readonly float[] RibbonBtnXs = {
+            76f, 166f, 256f,    // 玻璃：应用玻璃、刷新背景、移除玻璃
+            368f,               // 预设样式：样式预设
+            482f, 574f,         // 参数与层级：参数面板、上/下移
+            692f, 784f, 876f, 968f // 动画与切换：录制动画、更新视频(new)、页面切换、删除视频(new)
+        };
         private const float RibbonBtnY = 160f;
 
         private static string _root;
@@ -62,10 +81,38 @@ namespace LiquidGlassPromo
             _outDir = Path.Combine(_root, "out");
             Directory.CreateDirectory(_outDir);
 
-            string flacPath = args.Length > 0 && File.Exists(args[0]) ? args[0] : DefaultFlac;
-            if (!File.Exists(flacPath))
+            if (args.Length >= 2 && args[0] == "--probe")
             {
-                Console.Error.WriteLine("Audio file not found: " + flacPath);
+                for (int ai = 1; ai < args.Length; ai++)
+                {
+                    if (!File.Exists(args[ai])) continue;
+                    var ad = AudioMf.DecodeAudio(args[ai], FPS);
+                    Console.WriteLine("=== " + Path.GetFileName(args[ai]) + " (" + ad.DurationSec.ToString("0.00") + "s) ===");
+                    int secs = (int)Math.Floor(ad.DurationSec);
+                    var line = new System.Text.StringBuilder();
+                    for (int s = 0; s < secs; s += 2)
+                    {
+                        double sumE = 0, maxP = 0; int cnt = 0;
+                        for (int f = s * FPS; f < Math.Min(ad.Energy.Length, (s + 2) * FPS); f++)
+                        {
+                            sumE += ad.Energy[f];
+                            if (ad.Punch[f] > maxP) maxP = ad.Punch[f];
+                            cnt++;
+                        }
+                        double avgE = cnt > 0 ? sumE / cnt : 0;
+                        line.AppendFormat("{0,3}s:{1:0.00}/{2:0.00} ", s, avgE, maxP);
+                        if (((s / 2) + 1) % 8 == 0) { Console.WriteLine(line.ToString()); line.Clear(); }
+                    }
+                    if (line.Length > 0) Console.WriteLine(line.ToString());
+                }
+                try { Mf.MFShutdown(); } catch { }
+                return 0;
+            }
+
+            string bgmPath = args.Length > 0 && File.Exists(args[0]) ? args[0] : DefaultBgm;
+            if (!File.Exists(bgmPath))
+            {
+                Console.Error.WriteLine("Audio file not found: " + bgmPath);
                 return 2;
             }
 
@@ -81,8 +128,8 @@ namespace LiquidGlassPromo
                 }
             }
 
-            Console.WriteLine("Decoding audio: " + flacPath);
-            var audio = AudioMf.DecodeAudio(flacPath, FPS);
+            Console.WriteLine("Decoding audio: " + bgmPath);
+            var audio = AudioMf.DecodeAudio(bgmPath, FPS, startSec: 0.0, maxDurSec: TargetDurationSec, fadeInSec: 0.20, fadeOutSec: 2.50);
             _totalDur = audio.DurationSec;
             int totalFrames = Math.Max(1, (int)Math.Round(_totalDur * FPS));
             Console.WriteLine(string.Format("Audio: {0:0.00}s, {1} Hz, {2} ch, {3} frames @ {4}fps",
@@ -99,7 +146,7 @@ namespace LiquidGlassPromo
             var keyframes = new List<Bitmap>();
             int nextKf = 0;
 
-            string mp4Path = Path.Combine(_outDir, "LiquidGlass_v5_Promo.mp4");
+            string mp4Path = Path.Combine(_outDir, "LiquidGlass_v5.1_Promo.mp4");
             if (File.Exists(mp4Path)) File.Delete(mp4Path);
 
             var sw = Stopwatch.StartNew();
@@ -123,7 +170,7 @@ namespace LiquidGlassPromo
 
                         RenderScene(sc, u, t, energy, punch, sess, bg1, bg5, bg6, bg9, frameBmp);
 
-                        double fadeWin = sc == 7 ? 0.14 : 0.26;
+                        double fadeWin = sc == 8 ? 0.18 : 0.26;
                         double intoSc = t - scStart;
                         if (sc > 0 && intoSc < fadeWin)
                         {
@@ -136,8 +183,8 @@ namespace LiquidGlassPromo
 
                         if (t < 0.25)
                             ApplyGlobalBrightness(frameBmp, (float)EaseOutCubic(t / 0.25));
-                        else if (t > _totalDur - 0.8)
-                            ApplyGlobalBrightness(frameBmp, (float)EaseOutCubic((_totalDur - t) / 0.8));
+                        else if (t > _totalDur - 1.0)
+                            ApplyGlobalBrightness(frameBmp, (float)EaseOutCubic((_totalDur - t) / 1.0));
 
                         if (nextKf < KeyframeTimes.Length && t >= KeyframeTimes[nextKf])
                         {
@@ -177,7 +224,7 @@ namespace LiquidGlassPromo
 
             if (keyframes.Count > 0)
             {
-                string montagePath = Path.Combine(_outDir, "promo_v3_montage.png");
+                string montagePath = Path.Combine(_outDir, "promo_v51_montage.png");
                 SaveMontage4x3(keyframes, montagePath);
                 foreach (var k in keyframes) k.Dispose();
                 Console.WriteLine("Saved montage: " + montagePath);
@@ -213,18 +260,20 @@ namespace LiquidGlassPromo
             {
                 case 0: RenderScene1Opener(u, energy, punch, sess, bg1, dst); break;
                 case 1: RenderScene2ApplyClick(u, punch, sess, dst); break;
-                case 2: RenderScene3DragAndCopy(u, punch, sess, dst); break;
+                case 2: RenderScene3DragCopyStability(u, punch, sess, dst); break;
                 case 3: RenderScene4ParamPanel(u, energy, punch, sess, dst); break;
                 case 4: RenderScene5NineMaterials(u, energy, punch, sess, bg5, dst); break;
                 case 5: RenderScene6AnimChoreo(u, energy, punch, sess, bg6, dst); break;
-                case 6: RenderScene7TransitionMorph(u, energy, punch, sess, dst); break;
-                case 7: RenderScene8RhythmCuts(u, globalT, energy, punch, sess, dst); break;
-                default: RenderScene9Finale(u, energy, punch, sess, bg9, dst); break;
+                case 6: RenderScene7UpdateVideo(u, energy, punch, sess, dst); break;
+                case 7: RenderScene8DeleteRestore(u, energy, punch, sess, dst); break;
+                case 8: RenderScene9TransitionAndRhythm(u, globalT, energy, punch, sess, dst); break;
+                case 9: RenderScene10PortableAndEditions(u, punch, sess, dst); break;
+                default: RenderScene11Finale(u, energy, punch, sess, bg9, dst); break;
             }
         }
 
         /* ================================================================
-           Scene 1 (0.0 - 3.5s): Kinetic Opener
+           Scene 1 (0.0 - 4.2s): Kinetic Opener (v5.1)
            ================================================================ */
         private static void RenderScene1Opener(double u, float energy, float punch,
             NativeGlassEngine.Session sess, NativeGlassEngine.BgraSurface bg, Bitmap dst)
@@ -233,13 +282,13 @@ namespace LiquidGlassPromo
             double e = EaseAppleMorph(u);
             double cx = 250.0 + (1670.0 - 250.0) * e;
             double cy = H / 2.0 - 20.0 + Math.Sin(u * Math.PI * 2.0) * 16.0;
-            double d = 380.0 + punch * 26.0;
+            double d = 390.0 + punch * 26.0;
 
             var card = StandardGlass(cx, cy, d, d, d * 0.5, 2.0, 1, -80.0 + u * 160.0);
             card["mag"] = 0.055 + punch * 0.03;
             card["bezel"] = 26.0;
             card["thickness"] = 60.0;
-            card["dispersion"] = 0.28 + punch * 0.20;
+            card["dispersion"] = 0.30 + punch * 0.22;
             card["spec"] = 1.35 + energy * 0.45;
             card["opacity"] = SmoothStep(0.0, 0.08, u);
 
@@ -248,13 +297,14 @@ namespace LiquidGlassPromo
             using (var g = CreateGraphics(dst))
             {
                 double a = SmoothStep(0.10, 0.35, u);
-                DrawText(g, "PowerPoint，从此通透。", _ffMed, 38f, Color.FromArgb((int)(a * 195), 72, 76, 84),
+                DrawBadgePill(g, "全新发布 · v5.1", W / 2f, 240f, Color.FromArgb(0, 122, 255), a);
+                DrawText(g, "PowerPoint，从此通透。", _ffMed, 38f, Color.FromArgb((int)(a * 200), 68, 72, 82),
                     W / 2f, H / 2f + 178f, StringAlignment.Center);
             }
         }
 
         /* ================================================================
-           Scene 2 (3.5 - 7.0s): Native PPT UI — Click 「应用玻璃」
+           Scene 2 (4.2 - 9.8s): 教学 01 · 选中形状 → 点「应用玻璃」
            ================================================================ */
         private static void RenderScene2ApplyClick(double u, float punch,
             NativeGlassEngine.Session sess, Bitmap dst)
@@ -303,8 +353,11 @@ namespace LiquidGlassPromo
                         cardCx, cardCy, StringAlignment.Center);
                 }
 
-                // 顶部右对齐 Apple 标语（不遮挡按钮）
-                DrawTitlePill(g, "一点，就通透。", 1440f, 152f);
+                // 教学提示胶囊（顶部右对齐，不遮挡 Ribbon 按钮）
+                DrawTitlePill(g, "一点，就通透。", 1660f, 156f, 360f);
+                DrawTutorialBar(g, "教学 01",
+                    clicked ? "文字留在玻璃上方 · 双击可照常修改" : "选中任意形状（圆角矩形 / 圆形 / 文本框）→ 点「应用玻璃」",
+                    slideX + slideW * 0.5f, 945f, 1.0);
 
                 float bx = RibbonBtnXs[0], by = RibbonBtnY;
                 double curT = EaseOutCubic(Clamp01(u / 0.36));
@@ -328,9 +381,9 @@ namespace LiquidGlassPromo
         }
 
         /* ================================================================
-           Scene 3 (7.0 - 10.5s): Drag & Copy — AI Makers Showcase
+           Scene 3 (9.8 - 16.0s): 教学 02 · 拖动、复制与编辑/选区稳定性升级
            ================================================================ */
-        private static void RenderScene3DragAndCopy(double u, float punch,
+        private static void RenderScene3DragCopyStability(double u, float punch,
             NativeGlassEngine.Session sess, Bitmap dst)
         {
             using (var bgBmp = new Bitmap(W, H, PixelFormat.Format32bppArgb))
@@ -341,9 +394,8 @@ namespace LiquidGlassPromo
                     using (var br = new SolidBrush(Color.FromArgb(46, 0, 0, 0)))
                         g.FillRectangle(br, 0, 0, W, H);
 
-                    // 右侧替换为开发使用过的 AI 名字
                     using (var b2 = new SolidBrush(Color.FromArgb(228, 10, 118, 255)))
-                        FillRoundedRect(g, b2, 1110f, 185f, 650f, 710f, 52f);
+                        FillRoundedRect(g, b2, 1110f, 195f, 650f, 680f, 52f);
                     DrawText(g, "Gemini 4", _ffSemi, 116f, Color.White, 1435f, 445f, StringAlignment.Center);
                     DrawText(g, "DeepSeek V4.1", _ffMed, 48f, Color.FromArgb(235, 225, 240, 255), 1435f, 575f, StringAlignment.Center);
                     DrawText(g, "Kimi K3.1 Pro", _ffMed, 48f, Color.FromArgb(235, 225, 240, 255), 1435f, 650f, StringAlignment.Center);
@@ -351,17 +403,17 @@ namespace LiquidGlassPromo
                 sess.SetBackground(NativeGlassEngine.BgraSurface.FromBitmap(bgBmp));
             }
 
-            double dragT = EaseInOutCubic(Clamp01(u / 0.45));
-            double x1 = Lerp(440, 730, dragT);
-            double y1 = Lerp(580, 500, dragT);
+            double dragT = EaseInOutCubic(Clamp01(u / 0.42));
+            double x1 = Lerp(420, 720, dragT);
+            double y1 = Lerp(580, 495, dragT);
             var c1 = StandardGlass(x1, y1, 530, 320, 56, 4.0, 0, -55 + u * 40);
             c1["bezel"] = 24.0; c1["spec"] = 1.35;
 
             var list = new List<Dictionary<string, object>> { c1 };
-            bool pasted = u >= 0.50;
-            double pop = pasted ? SpringOut(Clamp01((u - 0.50) / 0.30)) : 0.0;
-            double x2 = Lerp(x1 + 30, 1390, EaseOutExpo(Clamp01((u - 0.52) / 0.35)));
-            double y2 = Lerp(y1 + 30, 560, EaseOutExpo(Clamp01((u - 0.52) / 0.35)));
+            bool pasted = u >= 0.48;
+            double pop = pasted ? SpringOut(Clamp01((u - 0.48) / 0.28)) : 0.0;
+            double x2 = Lerp(x1 + 30, 1390, EaseOutExpo(Clamp01((u - 0.50) / 0.32)));
+            double y2 = Lerp(y1 + 30, 550, EaseOutExpo(Clamp01((u - 0.50) / 0.32)));
             if (pasted)
             {
                 var c2 = StandardGlass(x2, y2, 520 * (0.9 + 0.1 * pop), 320 * (0.9 + 0.1 * pop), 56, 4.0, 0, -45 + u * 60);
@@ -377,21 +429,47 @@ namespace LiquidGlassPromo
                 DrawText(g, headline, _ffSemi, 68f, Color.FromArgb(110, 0, 0, 0), W / 2f, 108f, StringAlignment.Center);
                 DrawText(g, headline, _ffSemi, 68f, Color.White, W / 2f, 104f, StringAlignment.Center);
 
-                if (u < 0.48)
-                    DrawCursor(g, (float)x1 + 115f, (float)y1 + 65f, u > 0.05 && u < 0.44);
+                // 若在复制落定后，展示 v5.1 选区锁定框与打字光标
+                if (pasted && u > 0.72)
+                {
+                    float bx = (float)(x2 - 260), by = (float)(y2 - 160), bw = 520f, bh = 320f;
+                    using (var sp = new Pen(Color.FromArgb(220, 255, 255, 255), 2f) { DashStyle = DashStyle.Dash })
+                        g.DrawRectangle(sp, bx, by, bw, bh);
+                    float[] hx = { bx, bx + bw * 0.5f, bx + bw };
+                    float[] hy = { by, by + bh * 0.5f, by + bh };
+                    for (int xi = 0; xi < 3; xi++)
+                        for (int yi = 0; yi < 3; yi++)
+                        {
+                            if (xi == 1 && yi == 1) continue;
+                            using (var hb = new SolidBrush(Color.White))
+                                g.FillEllipse(hb, hx[xi] - 6f, hy[yi] - 6f, 12f, 12f);
+                            using (var hp = new Pen(Color.FromArgb(10, 132, 255), 2f))
+                                g.DrawEllipse(hp, hx[xi] - 6f, hy[yi] - 6f, 12f, 12f);
+                        }
+                }
+
+                if (u < 0.46)
+                    DrawCursor(g, (float)x1 + 115f, (float)y1 + 65f, u > 0.05 && u < 0.42);
                 else
                     DrawCursor(g, (float)x2 + 115f, (float)y2 + 65f, false);
 
-                if (u >= 0.46 && u <= 0.78)
+                if (u >= 0.44 && u <= 0.72)
                 {
-                    double ka = 1.0 - Math.Abs(u - 0.62) / 0.16;
-                    DrawKeycapPill(g, "Ctrl + C   →   Ctrl + V", W / 2f, 965f, Clamp01(ka));
+                    double ka = 1.0 - Math.Abs(u - 0.58) / 0.14;
+                    DrawKeycapPill(g, "Ctrl + C   →   Ctrl + V", W / 2f, 895f, Clamp01(ka));
                 }
+
+                // 底部稳定教学 + v5.1 稳定性修复亮点
+                string tag = u >= 0.62 ? "v5.1 稳定升级" : "日常操作";
+                string tip = u >= 0.62
+                    ? "打字编辑文字不打断 · 刷新重渲染后自动保留原选区"
+                    : "直接拖动可实时预览位置 · 同页或跨页 Ctrl+C / Ctrl+V 自动刷新背景";
+                DrawTutorialBar(g, tag, tip, W / 2f, 995f, 1.0);
             }
         }
 
         /* ================================================================
-           Scene 4 (10.5 - 14.0s): Native Parameter Panel — Fixed Cursor Alignment
+           Scene 4 (16.0 - 22.0s): 教学 02 · 原生右侧 16 项参数面板
            ================================================================ */
         private static void RenderScene4ParamPanel(double u, float energy, float punch,
             NativeGlassEngine.Session sess, Bitmap dst)
@@ -416,7 +494,7 @@ namespace LiquidGlassPromo
             double tintAmt = Lerp(0.04, 0.28, tintMix);
             double[] tintCol = { Lerp(1.0, 0.45, tintMix), Lerp(1.0, 0.80, tintMix), 1.0 };
 
-            var hero = StandardGlass(720.0, 565.0, 790.0, 445.0, 64.0, 4.0, 0, -55 + u * 80);
+            var hero = StandardGlass(720.0, 540.0, 790.0, 445.0, 64.0, 4.0, 0, -55 + u * 80);
             hero["blur"] = blurVal;
             hero["dispersion"] = dispVal;
             hero["dispDepth"] = 0.18 + dispVal * 0.38;
@@ -433,11 +511,12 @@ namespace LiquidGlassPromo
                 DrawText(g, "16 项光影，随手一调。", _ffSemi, 68f, Color.FromArgb(110, 0, 0, 0), 720f, 134f, StringAlignment.Center);
                 DrawText(g, "16 项光影，随手一调。", _ffSemi, 68f, Color.White, 720f, 130f, StringAlignment.Center);
 
-                DrawText(g, "所调，即所见。", _ffSemi, 62f, Color.White, 720f, 540f, StringAlignment.Center);
+                DrawText(g, "所调，即所见。", _ffSemi, 62f, Color.White, 720f, 515f, StringAlignment.Center);
                 string stat = string.Format("模糊 {0:0}  ·  色散 {1:0.00}  ·  着色 {2:0}%", blurVal, dispVal, tintAmt * 100);
-                DrawText(g, stat, _ffMed, 30f, Color.FromArgb(230, 238, 245, 255), 720f, 620f, StringAlignment.Center);
+                DrawText(g, stat, _ffMed, 30f, Color.FromArgb(230, 238, 245, 255), 720f, 595f, StringAlignment.Center);
 
-                // 面板精确几何常量（与滑块/色板严丝合缝）
+                DrawTutorialBar(g, "教学 02", "打开「参数面板」实时拉动滑块 · 双击参数名一键恢复默认", 720f, 965f, 1.0);
+
                 double panelIn = EaseOutExpo(Clamp01(u / 0.18));
                 float px = (float)Lerp(W + 20, W - 450, panelIn);
                 float py = 65f, pw = 410f, ph = 950f;
@@ -452,7 +531,6 @@ namespace LiquidGlassPromo
                 DrawNativeParamPane(g, px, py, pw, ph, sx, sw, trackY1, trackY2, trackY3, swatchY,
                     blurNorm, dispNorm, tintMix);
 
-                // 精确锁定鼠标到当前交互控件上（不再乱飞！）
                 float k1x = sx + (float)(sw * blurNorm);
                 float k2x = sx + (float)(sw * dispNorm);
                 float mx, my;
@@ -487,7 +565,7 @@ namespace LiquidGlassPromo
         }
 
         /* ================================================================
-           Scene 5 (14.0 - 21.0s): ALL 9 MATERIALS High-Contrast Bento
+           Scene 5 (22.0 - 29.5s): 9 套预设材质 Bento (鼓点切入!)
            ================================================================ */
         private static void RenderScene5NineMaterials(double u, float energy, float punch,
             NativeGlassEngine.Session sess, NativeGlassEngine.BgraSurface bg, Bitmap dst)
@@ -503,27 +581,27 @@ namespace LiquidGlassPromo
             var cards = new List<Dictionary<string, object>>(9);
             var cxs = new double[9];
             var cys = new double[9];
-            double sweepIdx = (u - 0.42) / 0.52 * 8.0;
+            double sweepIdx = (u - 0.38) / 0.54 * 8.0;
 
             for (int i = 0; i < 9; i++)
             {
                 int col = i % 3;
                 int row = i / 3;
-                double appear = SpringOut(Clamp01((u - i * 0.042) / 0.22));
+                double appear = SpringOut(Clamp01((u - i * 0.038) / 0.20));
                 double w = (i == 4) ? 430.0 : 475.0;
-                double h = (i == 4) ? 150.0 : 210.0;
-                double r = (i == 4) ? 75.0 : 38.0;
+                double h = (i == 4) ? 148.0 : 204.0;
+                double r = (i == 4) ? 74.0 : 38.0;
                 double corner = (i == 4) ? 2.0 : 4.0;
 
                 double cx = 420.0 + col * 540.0;
-                double cy = 340.0 + row * 265.0 + (1.0 - appear) * 55.0;
-                double focusBoost = u > 0.42 ? Math.Max(0.0, 1.0 - Math.Abs(sweepIdx - i) * 0.7) : 0.0;
+                double cy = 320.0 + row * 255.0 + (1.0 - appear) * 55.0;
+                double focusBoost = u > 0.38 ? Math.Max(0.0, 1.0 - Math.Abs(sweepIdx - i) * 0.7) : 0.0;
                 double sc = (0.86 + 0.14 * appear) * (1.0 + focusBoost * 0.045 + punch * 0.015);
                 cxs[i] = cx; cys[i] = cy;
 
                 var c = PresetCard(names[i], cx, cy, w * sc, h * sc, r * sc, corner, -60.0 + u * 120.0 + i * 18.0);
                 c["spec"] = Convert.ToDouble(c["spec"]) * (1.0 + focusBoost * 0.45 + energy * 0.15);
-                c["opacity"] = SmoothStep(0.0, 0.14, u - i * 0.042);
+                c["opacity"] = SmoothStep(0.0, 0.14, u - i * 0.038);
                 cards.Add(c);
             }
 
@@ -533,12 +611,11 @@ namespace LiquidGlassPromo
             {
                 double hA = SmoothStep(0.0, 0.14, u);
                 DrawText(g, "九种材质，一眼心动。", _ffSemi, 74f, Color.FromArgb((int)(hA * 250), 255, 255, 255),
-                    W / 2f, 125f, StringAlignment.Center);
+                    W / 2f, 118f, StringAlignment.Center);
 
-                // 高对比度半透深色胶囊铭牌 + 36px 纯白 Semibold，彻底解决「液态金属」等看不清问题
                 for (int i = 0; i < 9; i++)
                 {
-                    double ta = SmoothStep(0.04, 0.22, u - i * 0.042);
+                    double ta = SmoothStep(0.04, 0.22, u - i * 0.038);
                     if (ta < 0.02) continue;
                     float px = (float)cxs[i], py = (float)cys[i];
                     using (var pbr = new SolidBrush(Color.FromArgb((int)(ta * 172), 10, 12, 20)))
@@ -548,11 +625,13 @@ namespace LiquidGlassPromo
                     DrawText(g, names[i], _ffSemi, 34f, Color.FromArgb((int)(ta * 255), 255, 255, 255),
                         px, py, StringAlignment.Center);
                 }
+
+                DrawTutorialBar(g, "快速换肤", "功能区点「样式预设」一键切换 9 套材质", W / 2f, 995f, hA);
             }
         }
 
         /* ================================================================
-           Scene 6 (21.0 - 27.5s): Native UI Click 「录制动画」 → 4 Distinct FX
+           Scene 6 (29.5 - 38.0s): 教学 03 · 录制动画 & 多段零重影接棒
            ================================================================ */
         private static void RenderScene6AnimChoreo(double u, float energy, float punch,
             NativeGlassEngine.Session sess, NativeGlassEngine.BgraSurface bg, Bitmap dst)
@@ -570,7 +649,6 @@ namespace LiquidGlassPromo
                     {
                         DrawNativePowerPointShell(g, activeBtnIndex: 6, pressAmount: press, slideThumbIndex: 2);
                         DrawNativeSlideCanvas(g, slideX, slideY, slideW, slideH, showPhoto: false);
-                        // 底图放纯净几何视觉元素（绝不放重复文字！）
                         using (var b1 = new SolidBrush(Color.FromArgb(0, 122, 255)))
                             FillRoundedRect(g, b1, slideX + 260f, slideY + 180f, 380f, 380f, 44f);
                         using (var b2 = new SolidBrush(Color.FromArgb(255, 55, 95)))
@@ -590,6 +668,8 @@ namespace LiquidGlassPromo
                     DrawText(g, "动起来，光影也跟着动。", _ffSemi, 54f, Color.FromArgb(29, 29, 31),
                         cardCx, cardCy, StringAlignment.Center);
 
+                    DrawTutorialBar(g, "教学 03", "先在 PPT 设好进入 / 强调 / 路径动画 → 点「录制动画」", cardCx, 945f, 1.0);
+
                     float bx = RibbonBtnXs[6], by = RibbonBtnY;
                     float mx = (float)Lerp(cardCx, bx, EaseOutCubic(Clamp01(sub / 0.45)));
                     float my = (float)Lerp(cardCy, by, EaseOutCubic(Clamp01(sub / 0.45)));
@@ -605,7 +685,6 @@ namespace LiquidGlassPromo
                 return;
             }
 
-            // 22.8 - 27.5s: 4 种完全不同的材质 + 4 种完全不同的动画特效
             double k = (u - 0.28) / 0.72;
             sess.SetBackground(bg);
 
@@ -614,26 +693,22 @@ namespace LiquidGlassPromo
             double path3 = EaseAppleMorph(Clamp01((k - 0.10) / 0.80));
             double zoom4 = EaseOutExpo(Clamp01((k - 0.14) / 0.40));
 
-            // 1. 标准玻璃（弹跳进入 + 水平滑行）
             var c1 = PresetCard("标准玻璃", 360 + k * 270, 440 + (1.0 - bounce1) * 160, 340, 230, 48, 4.0, -50 + k * 80);
             c1["opacity"] = Clamp01(bounce1 * 1.5);
 
-            // 2. 水晶高透（原位陀螺旋 + 节拍脉冲放大）
             double pulse2 = 1.0 + punch * 0.09 + Math.Sin(k * Math.PI * 3.0) * 0.05;
-            var c2 = PresetCard("水晶高透", 940, 560, 320 * pulse2, 320 * pulse2, 160, 2.0, -45 + k * 180);
+            var c2 = PresetCard("水晶高透", 940, 550, 320 * pulse2, 320 * pulse2, 160, 2.0, -45 + k * 180);
             c2["rot"] = k * Math.PI * 0.85;
             c2["opacity"] = pop2;
 
-            // 3. 烟熏深色胶囊（S 形动作路径横扫）
             double sx3 = Lerp(1540, 1120, path3);
             double sy3 = 380 + Math.Sin(path3 * Math.PI * 2.0) * 110.0;
             var c3 = PresetCard("烟熏深色", sx3, sy3, 390, 136, 68, 2.0, -60 + k * 90);
             c3["rot"] = Math.Cos(path3 * Math.PI * 2.0) * 0.20;
             c3["opacity"] = SmoothStep(0.06, 0.20, k);
 
-            // 4. 冰晶三角形（缩放浮起 + 倾角）
             double sc4 = 0.65 + 0.45 * zoom4;
-            var c4 = PresetCard("冰晶", 1420, 745 - zoom4 * 45, 280 * sc4, 250 * sc4, 24, 2.0, -35 + k * 90);
+            var c4 = PresetCard("冰晶", 1420, 735 - zoom4 * 45, 280 * sc4, 250 * sc4, 24, 2.0, -35 + k * 90);
             c4["shape"] = 2.0;
             c4["rot"] = (-12 + k * 24) * Math.PI / 180.0;
             c4["opacity"] = zoom4;
@@ -644,119 +719,331 @@ namespace LiquidGlassPromo
             {
                 double ta = SmoothStep(0.0, 0.16, k);
                 DrawText(g, "动起来，光影也跟着动。", _ffSemi, 72f, Color.FromArgb((int)(ta * 245), 29, 29, 31),
-                    W / 2f, 125f, StringAlignment.Center);
+                    W / 2f, 120f, StringAlignment.Center);
+
+                DrawTutorialBar(g, "v5.1 接棒优化", "多段触发不抢跑 · 0.25s 尾帧缓冲防回卷 · Z 序严丝合缝", W / 2f, 995f, ta);
             }
         }
 
         /* ================================================================
-           Scene 7 (27.5 - 34.5s): Native UI Click 「页面切换」 → Push & Morph
+           Scene 7 (38.0 - 46.5s): ★ v5.1 新功能 · 改动画窗格点「更新视频」
            ================================================================ */
-        private static void RenderScene7TransitionMorph(double u, float energy, float punch,
+        private static void RenderScene7UpdateVideo(double u, float energy, float punch,
             NativeGlassEngine.Session sess, Bitmap dst)
         {
-            if (u < 0.24)
-            {
-                double sub = u / 0.24;
-                double press = (sub >= 0.45 && sub <= 0.72) ? Math.Sin((sub - 0.45) / 0.27 * Math.PI) : 0.0;
-                float slideX = 285f, slideY = 262f, slideW = 1580f, slideH = 740f;
-                float cardCx = slideX + slideW * 0.5f, cardCy = slideY + slideH * 0.5f;
+            // Phase 1 (0.00..0.28): 动画窗格顺序调整
+            // Phase 2 (0.28..0.58): 鼠标点功能区全新「更新视频」按钮
+            // Phase 3 (0.58..1.00): 极速重渲光束扫过 + 多段动画按新顺序零重影接棒播放
+            bool adjusted = u >= 0.16;
+            bool clicked = u >= 0.46;
+            bool rerendered = u >= 0.60;
+            double press = (u >= 0.41 && u <= 0.51) ? Math.Sin((u - 0.41) / 0.10 * Math.PI) : 0.0;
 
-                using (var bgBmp = new Bitmap(W, H, PixelFormat.Format32bppArgb))
-                {
-                    using (var g = CreateGraphics(bgBmp))
-                    {
-                        DrawNativePowerPointShell(g, activeBtnIndex: 7, pressAmount: press, slideThumbIndex: 3);
-                        DrawNativeSlideCanvas(g, slideX, slideY, slideW, slideH, showPhoto: true);
-                    }
-                    sess.SetBackground(NativeGlassEngine.BgraSurface.FromBitmap(bgBmp));
-                }
-                var pv = StandardGlass(cardCx, cardCy, 340, 340, 170, 2.0, 0, -55);
-                CopyPixelsToBitmap(sess.RenderOpaqueFrame(pv), dst);
+            float slideX = 260f, slideY = 262f, slideW = 1200f, slideH = 740f;
+            float paneX = 1488f, paneY = 262f, paneW = 408f, paneH = 740f;
 
-                using (var g = CreateGraphics(dst))
-                {
-                    float bx = RibbonBtnXs[7], by = RibbonBtnY;
-                    float mx = (float)Lerp(cardCx, bx, EaseOutCubic(Clamp01(sub / 0.45)));
-                    float my = (float)Lerp(cardCy, by, EaseOutCubic(Clamp01(sub / 0.45)));
-                    if (sub >= 0.55)
-                    {
-                        double rip = (sub - 0.55) / 0.45;
-                        float rr = (float)(18 + rip * 58);
-                        using (var pen = new Pen(Color.FromArgb((int)((1.0 - rip) * 210), 196, 62, 28), 4f))
-                            g.DrawEllipse(pen, bx - rr, by - rr, rr * 2, rr * 2);
-                    }
-                    DrawCursor(g, mx, my, press > 0.25);
-                }
-                return;
-            }
-
-            double k = (u - 0.24) / 0.76;
             using (var bgBmp = new Bitmap(W, H, PixelFormat.Format32bppArgb))
             {
                 using (var g = CreateGraphics(bgBmp))
                 {
-                    if (k < 0.5)
-                    {
-                        double p = EaseAppleMorph(Clamp01((k - 0.06) / 0.36));
-                        float off = (float)(p * W);
-                        DrawGradientSlide(g, -off, 0, Color.FromArgb(10, 110, 255), Color.FromArgb(40, 200, 255), "01");
-                        DrawGradientSlide(g, W - off, 0, Color.FromArgb(130, 60, 235), Color.FromArgb(255, 65, 110), "02");
-                    }
-                    else
-                    {
-                        double p = EaseAppleMorph(Clamp01((k - 0.56) / 0.36));
-                        float off = (float)(p * W);
-                        DrawGradientSlide(g, -off, 0, Color.FromArgb(130, 60, 235), Color.FromArgb(255, 65, 110), "02");
-                        if (_photoBg != null) g.DrawImage(_photoBg, W - off, 0, W, H);
-                    }
+                    DrawNativePowerPointShell(g, activeBtnIndex: 7, pressAmount: press, slideThumbIndex: 2);
+                    DrawNativeSlideCanvas(g, slideX, slideY, slideW, slideH, showPhoto: false);
+
+                    // 幻灯片里的纯净彩色底块
+                    using (var b1 = new SolidBrush(Color.FromArgb(0, 122, 255)))
+                        FillRoundedRect(g, b1, slideX + 120f, slideY + 170f, 340f, 390f, 40f);
+                    using (var b2 = new SolidBrush(Color.FromArgb(191, 90, 242)))
+                        g.FillEllipse(b2, slideX + 470f, slideY + 175f, 350f, 350f);
+                    using (var b3 = new SolidBrush(Color.FromArgb(255, 159, 10)))
+                        FillRoundedRect(g, b3, slideX + 790f, slideY + 215f, 300f, 300f, 40f);
                 }
                 sess.SetBackground(NativeGlassEngine.BgraSurface.FromBitmap(bgBmp));
             }
 
-            double gw, gh, gr, gCorner, gx;
-            if (k < 0.5)
-            {
-                double p = EaseAppleMorph(Clamp01((k - 0.06) / 0.36));
-                gw = Lerp(340, 740, p); gh = Lerp(340, 320, p);
-                gr = Lerp(170, 60, p); gCorner = Lerp(2.0, 4.0, p);
-                gx = Lerp(620, 960, p);
-            }
-            else
-            {
-                double p = EaseAppleMorph(Clamp01((k - 0.56) / 0.36));
-                gw = Lerp(740, 560, p); gh = Lerp(320, 150, p);
-                gr = Lerp(60, 75, p); gCorner = Lerp(4.0, 2.0, p);
-                gx = Lerp(960, 1220, p);
-            }
+            // 玻璃卡片动画（点击更新后按新顺序分段依次登场）
+            double k = rerendered ? Clamp01((u - 0.60) / 0.36) : 0.0;
+            double p1 = rerendered ? SpringOut(Clamp01(k / 0.45)) : 1.0;
+            double p2 = rerendered ? SpringOut(Clamp01((k - 0.25) / 0.45)) : 1.0;
+            double p3 = rerendered ? SpringOut(Clamp01((k - 0.50) / 0.45)) : 1.0;
 
-            var morphCard = StandardGlass(gx, H / 2.0, gw * (1.0 + punch * 0.03), gh * (1.0 + punch * 0.03), gr, gCorner, 0, -60 + k * 140);
-            morphCard["bezel"] = 26.0; morphCard["thickness"] = 62.0; morphCard["dispersion"] = 0.36; morphCard["spec"] = 1.45;
-            CopyPixelsToBitmap(sess.RenderOpaqueFrame(morphCard), dst);
+            var cards = new List<Dictionary<string, object>>();
+            var cA = PresetCard("标准玻璃", slideX + 290, slideY + 365 - (1.0 - p1) * 50, 320, 220, 40, 4.0, -55 + u * 80);
+            cA["opacity"] = rerendered ? Clamp01(p1 * 1.4) : 0.92;
+            var cB = PresetCard("水晶高透", slideX + 645, slideY + 350 + (1.0 - p2) * 50, 290 * (0.9 + 0.1 * p2), 290 * (0.9 + 0.1 * p2), 145, 2.0, -40 + u * 90);
+            cB["opacity"] = rerendered ? Clamp01(p2 * 1.4) : 0.92;
+            var cC = PresetCard("烟熏深色", slideX + 940, slideY + 365, 280, 120, 60, 2.0, -50 + u * 70);
+            cC["opacity"] = rerendered ? Clamp01(p3 * 1.4) : 0.92;
+            cards.Add(cA); cards.Add(cB); cards.Add(cC);
+
+            CopyPixelsToBitmap(sess.RenderCardsOpaqueFrame(cards), dst);
 
             using (var g = CreateGraphics(dst))
             {
-                DrawText(g, "平滑切换，丝滑如初。", _ffSemi, 72f, Color.FromArgb(100, 0, 0, 0), W / 2f, 134f, StringAlignment.Center);
-                DrawText(g, "平滑切换，丝滑如初。", _ffSemi, 72f, Color.White, W / 2f, 130f, StringAlignment.Center);
+                // 若正在重渲，画一道科技光影扫描线
+                if (u >= 0.50 && u <= 0.68)
+                {
+                    double sp = (u - 0.50) / 0.18;
+                    float sx = (float)Lerp(slideX, slideX + slideW, sp);
+                    using (var lg = new LinearGradientBrush(new RectangleF(sx - 60f, slideY, 120f, slideH),
+                        Color.FromArgb(0, 10, 132, 255), Color.FromArgb(140, 10, 132, 255), 0f))
+                        g.FillRectangle(lg, sx - 60f, slideY, 60f, slideH);
+                    using (var pen = new Pen(Color.FromArgb(220, 255, 255, 255), 3f))
+                        g.DrawLine(pen, sx, slideY, sx, slideY + slideH);
+                }
+
+                // 卡片文字
+                DrawText(g, "01", _ffSemi, 42f, Color.White, slideX + 290f, slideY + 365f, StringAlignment.Center);
+                DrawText(g, "02", _ffSemi, 42f, Color.White, slideX + 645f, slideY + 350f, StringAlignment.Center);
+                DrawText(g, "03", _ffSemi, 36f, Color.White, slideX + 940f, slideY + 365f, StringAlignment.Center);
+
+                // 右侧 PowerPoint 原生「动画窗格」
+                DrawAnimPane(g, paneX, paneY, paneW, paneH,
+                    orderSwapped: adjusted,
+                    cleaned: rerendered,
+                    swapProg: Clamp01((u - 0.08) / 0.16));
+
+                // 顶部提示标语 + v5.1 亮点徽标
+                DrawTitlePill(g, "v5.1 · 一键更新视频", 1645f, 156f, 400f);
+                string desc = rerendered
+                    ? "已按最新动画窗格重渲 · 旧视频与接棒图自动清理，无重影！"
+                    : (adjusted ? "已调整顺序/参数 → 点功能区「更新视频」" : "在动画窗格调整触发顺序或参数…");
+                DrawTutorialBar(g, "v5.1 新功能", desc, slideX + slideW * 0.5f, 945f, 1.0);
+
+                // 鼠标路径：从动画窗格拖动顺序 → 移动点击功能区「更新视频」按钮
+                float bx = RibbonBtnXs[7], by = RibbonBtnY;
+                float paneRowX = paneX + 180f, paneRowY = paneY + 170f;
+                float mx, my;
+                bool mouseDown = false;
+                if (u < 0.25)
+                {
+                    double dt = SmoothStep(0.06, 0.20, u);
+                    mx = paneRowX;
+                    my = (float)Lerp(paneRowY + 62f, paneRowY, dt);
+                    mouseDown = u >= 0.06 && u <= 0.20;
+                }
+                else if (u < 0.45)
+                {
+                    double mt = EaseOutCubic(Clamp01((u - 0.25) / 0.16));
+                    mx = (float)Lerp(paneRowX, bx, mt);
+                    my = (float)Lerp(paneRowY, by, mt);
+                    mouseDown = press > 0.25;
+                }
+                else
+                {
+                    double bt = EaseInOutCubic(Clamp01((u - 0.52) / 0.20));
+                    mx = (float)Lerp(bx, slideX + slideW * 0.5f, bt);
+                    my = (float)Lerp(by, slideY + slideH * 0.78f, bt);
+                    mouseDown = press > 0.25;
+                }
+
+                if (u >= 0.44 && u <= 0.64)
+                {
+                    double rip = (u - 0.44) / 0.20;
+                    float rr = (float)(18 + rip * 54);
+                    using (var pen = new Pen(Color.FromArgb((int)((1.0 - rip) * 210), 196, 62, 28), 4f))
+                        g.DrawEllipse(pen, bx - rr, by - rr, rr * 2, rr * 2);
+                }
+                DrawCursor(g, mx, my, mouseDown);
             }
         }
 
         /* ================================================================
-           Scene 8 (34.5 - 41.5s): 4 Beats — Beat 4 = Desktop -> Laptop .pptx Drag
+           Scene 8 (46.5 - 54.0s): ★ v5.1 新功能 · 点「删除视频」无损恢复原玻璃
            ================================================================ */
-        private static void RenderScene8RhythmCuts(double u, double globalT, float energy, float punch,
+        private static void RenderScene8DeleteRestore(double u, float energy, float punch,
             NativeGlassEngine.Session sess, Bitmap dst)
         {
-            int beat = Math.Min(3, (int)(u * 4.0));
-            double bu = Clamp01(u * 4.0 - beat);
+            bool clicked = u >= 0.46;
+            double press = (u >= 0.40 && u <= 0.52) ? Math.Sin((u - 0.40) / 0.12 * Math.PI) : 0.0;
+            double restorePop = clicked ? SpringOut(Clamp01((u - 0.48) / 0.30)) : 0.0;
 
-            if (beat == 3)
+            float slideX = 285f, slideY = 262f, slideW = 1580f, slideH = 740f;
+            float cx = slideX + slideW * 0.5f, cy = slideY + slideH * 0.5f;
+
+            using (var bgBmp = new Bitmap(W, H, PixelFormat.Format32bppArgb))
             {
-                RenderScene8PortableDevices(bu, punch, sess, dst);
+                using (var g = CreateGraphics(bgBmp))
+                {
+                    DrawNativePowerPointShell(g, activeBtnIndex: 9, pressAmount: press, slideThumbIndex: 2);
+                    DrawNativeSlideCanvas(g, slideX, slideY, slideW, slideH, showPhoto: true);
+                }
+                sess.SetBackground(NativeGlassEngine.BgraSurface.FromBitmap(bgBmp));
+            }
+
+            // 删除视频后，原玻璃恢复并可立即拖动调整位置！
+            double moveX = (u >= 0.72) ? EaseInOutCubic(Clamp01((u - 0.72) / 0.24)) * 180.0 : 0.0;
+            var card = StandardGlass(cx + moveX, cy, 740, 340, 54, 4.0, 0, -55 + u * 70);
+            card["bezel"] = 26.0; card["thickness"] = 58.0; card["spec"] = 1.40;
+            card["opacity"] = clicked ? Clamp01(0.4 + 0.6 * restorePop) : 0.96;
+
+            CopyPixelsToBitmap(sess.RenderOpaqueFrame(card), dst);
+
+            using (var g = CreateGraphics(dst))
+            {
+                if (!clicked)
+                {
+                    // 视频占位框与右上角「MP4 视频」标签
+                    float vx = (float)(cx - 385f), vy = (float)(cy - 185f), vw = 770f, vh = 370f;
+                    using (var pen = new Pen(Color.FromArgb(220, 255, 69, 58), 3f) { DashStyle = DashStyle.Dash })
+                        DrawRoundedRectPath(g, pen, vx, vy, vw, vh, 24f);
+                    DrawBadgePill(g, "已录制动画视频（占位）", cx, vy - 28f, Color.FromArgb(215, 58, 55), 1.0);
+                    DrawText(g, "Liquid Glass", _ffSemi, 70f, Color.White, cx, cy, StringAlignment.Center);
+                }
+                else
+                {
+                    // 恢复后显示蓝色选中框 + 玻璃重现
+                    float rx = (float)(cx + moveX - 370f), ry = (float)(cy - 170f), rw = 740f, rh = 340f;
+                    using (var pen = new Pen(Color.FromArgb(220, 48, 209, 88), 3f))
+                        DrawRoundedRectPath(g, pen, rx, ry, rw, rh, 54f);
+                    DrawBadgePill(g, "原液态玻璃已恢复 · 可直接拖动改位置", (float)(cx + moveX), ry - 32f, Color.FromArgb(30, 165, 80), restorePop);
+                    DrawText(g, "Liquid Glass", _ffSemi, 70f, Color.White, (float)(cx + moveX), cy, StringAlignment.Center);
+                }
+
+                DrawTitlePill(g, "v5.1 · 一键删除视频", 1645f, 156f, 400f);
+                DrawTutorialBar(g, "v5.1 新功能",
+                    clicked ? "视频与接棒图已清理 · 原玻璃 100% 无损还原！" : "想临时挪动玻璃位置？点功能区「删除视频」一键还原",
+                    cx, 945f, 1.0);
+
+                float bx = RibbonBtnXs[9], by = RibbonBtnY;
+                float mx, my;
+                bool mouseDown = false;
+                if (u < 0.40)
+                {
+                    double mt = EaseOutCubic(Clamp01(u / 0.36));
+                    mx = (float)Lerp(cx, bx, mt);
+                    my = (float)Lerp(cy, by, mt);
+                }
+                else if (u < 0.68)
+                {
+                    double bt = EaseInOutCubic(Clamp01((u - 0.52) / 0.16));
+                    mx = (float)Lerp(bx, cx + 100f, bt);
+                    my = (float)Lerp(by, cy + 40f, bt);
+                    mouseDown = press > 0.25;
+                }
+                else
+                {
+                    mx = (float)(cx + 100f + moveX);
+                    my = cy + 40f;
+                    mouseDown = u >= 0.72 && u <= 0.96;
+                }
+
+                if (u >= 0.44 && u <= 0.64)
+                {
+                    double rip = (u - 0.44) / 0.20;
+                    float rr = (float)(18 + rip * 54);
+                    using (var pen = new Pen(Color.FromArgb((int)((1.0 - rip) * 210), 196, 62, 28), 4f))
+                        g.DrawEllipse(pen, bx - rr, by - rr, rr * 2, rr * 2);
+                }
+                DrawCursor(g, mx, my, mouseDown);
+            }
+        }
+
+        /* ================================================================
+           Scene 9 (54.0 - 65.0s): 教学 04 · 页面切换 Morph + 节奏三连拍
+           ================================================================ */
+        private static void RenderScene9TransitionAndRhythm(double u, double globalT, float energy, float punch,
+            NativeGlassEngine.Session sess, Bitmap dst)
+        {
+            if (u < 0.58)
+            {
+                // Part A (0..0.58): 页面切换 Morph
+                double mu = u / 0.58;
+                if (mu < 0.24)
+                {
+                    double sub = mu / 0.24;
+                    double press = (sub >= 0.45 && sub <= 0.72) ? Math.Sin((sub - 0.45) / 0.27 * Math.PI) : 0.0;
+                    float slideX = 285f, slideY = 262f, slideW = 1580f, slideH = 740f;
+                    float cardCx = slideX + slideW * 0.5f, cardCy = slideY + slideH * 0.5f;
+
+                    using (var bgBmp = new Bitmap(W, H, PixelFormat.Format32bppArgb))
+                    {
+                        using (var g = CreateGraphics(bgBmp))
+                        {
+                            DrawNativePowerPointShell(g, activeBtnIndex: 8, pressAmount: press, slideThumbIndex: 3);
+                            DrawNativeSlideCanvas(g, slideX, slideY, slideW, slideH, showPhoto: true);
+                        }
+                        sess.SetBackground(NativeGlassEngine.BgraSurface.FromBitmap(bgBmp));
+                    }
+                    var pv = StandardGlass(cardCx, cardCy, 340, 340, 170, 2.0, 0, -55);
+                    CopyPixelsToBitmap(sess.RenderOpaqueFrame(pv), dst);
+
+                    using (var g = CreateGraphics(dst))
+                    {
+                        DrawTutorialBar(g, "教学 04", "给下一页设好「平滑」或推进切换 → 点「页面切换」消除重影", cardCx, 945f, 1.0);
+                        float bx = RibbonBtnXs[8], by = RibbonBtnY;
+                        float mx = (float)Lerp(cardCx, bx, EaseOutCubic(Clamp01(sub / 0.45)));
+                        float my = (float)Lerp(cardCy, by, EaseOutCubic(Clamp01(sub / 0.45)));
+                        if (sub >= 0.55)
+                        {
+                            double rip = (sub - 0.55) / 0.45;
+                            float rr = (float)(18 + rip * 58);
+                            using (var pen = new Pen(Color.FromArgb((int)((1.0 - rip) * 210), 196, 62, 28), 4f))
+                                g.DrawEllipse(pen, bx - rr, by - rr, rr * 2, rr * 2);
+                        }
+                        DrawCursor(g, mx, my, press > 0.25);
+                    }
+                    return;
+                }
+
+                double k = (mu - 0.24) / 0.76;
+                using (var bgBmp = new Bitmap(W, H, PixelFormat.Format32bppArgb))
+                {
+                    using (var g = CreateGraphics(bgBmp))
+                    {
+                        if (k < 0.5)
+                        {
+                            double p = EaseAppleMorph(Clamp01((k - 0.06) / 0.36));
+                            float off = (float)(p * W);
+                            DrawGradientSlide(g, -off, 0, Color.FromArgb(10, 110, 255), Color.FromArgb(40, 200, 255), "01");
+                            DrawGradientSlide(g, W - off, 0, Color.FromArgb(130, 60, 235), Color.FromArgb(255, 65, 110), "02");
+                        }
+                        else
+                        {
+                            double p = EaseAppleMorph(Clamp01((k - 0.56) / 0.36));
+                            float off = (float)(p * W);
+                            DrawGradientSlide(g, -off, 0, Color.FromArgb(130, 60, 235), Color.FromArgb(255, 65, 110), "02");
+                            if (_photoBg != null) g.DrawImage(_photoBg, W - off, 0, W, H);
+                        }
+                    }
+                    sess.SetBackground(NativeGlassEngine.BgraSurface.FromBitmap(bgBmp));
+                }
+
+                double gw, gh, gr, gCorner, gx;
+                if (k < 0.5)
+                {
+                    double p = EaseAppleMorph(Clamp01((k - 0.06) / 0.36));
+                    gw = Lerp(340, 740, p); gh = Lerp(340, 320, p);
+                    gr = Lerp(170, 60, p); gCorner = Lerp(2.0, 4.0, p);
+                    gx = Lerp(620, 960, p);
+                }
+                else
+                {
+                    double p = EaseAppleMorph(Clamp01((k - 0.56) / 0.36));
+                    gw = Lerp(740, 560, p); gh = Lerp(320, 150, p);
+                    gr = Lerp(60, 75, p); gCorner = Lerp(4.0, 2.0, p);
+                    gx = Lerp(960, 1220, p);
+                }
+
+                var morphCard = StandardGlass(gx, H / 2.0, gw * (1.0 + punch * 0.03), gh * (1.0 + punch * 0.03), gr, gCorner, 0, -60 + k * 140);
+                morphCard["bezel"] = 26.0; morphCard["thickness"] = 62.0; morphCard["dispersion"] = 0.36; morphCard["spec"] = 1.45;
+                CopyPixelsToBitmap(sess.RenderOpaqueFrame(morphCard), dst);
+
+                using (var g = CreateGraphics(dst))
+                {
+                    DrawText(g, "平滑切换，丝滑如初。", _ffSemi, 72f, Color.FromArgb(100, 0, 0, 0), W / 2f, 134f, StringAlignment.Center);
+                    DrawText(g, "平滑切换，丝滑如初。", _ffSemi, 72f, Color.White, W / 2f, 130f, StringAlignment.Center);
+                    DrawTutorialBar(g, "跨页无缝变形", "支持本页开场 & 自动过渡页双模式 · 删掉产物自动还原原切换", W / 2f, 990f, 1.0);
+                }
                 return;
             }
 
+            // Part B (0.58..1.00): 3 个强节奏高光镜头 (SQUIRCLE / LAYERED / 60 FPS)
+            double ru = (u - 0.58) / 0.42;
+            int beat = Math.Min(2, (int)(ru * 3.0));
+            double bu = Clamp01(ru * 3.0 - beat);
             double pop = SpringOut(Clamp01(bu / 0.45));
-            bool dark = (beat % 2 == 1);
+            bool dark = (beat == 1);
+
             using (var bgBmp = new Bitmap(W, H, PixelFormat.Format32bppArgb))
             {
                 using (var g = CreateGraphics(bgBmp))
@@ -806,75 +1093,127 @@ namespace LiquidGlassPromo
             }
         }
 
-        private static void RenderScene8PortableDevices(double bu, float punch,
+        /* ================================================================
+           Scene 10 (65.0 - 73.0s): 跨机免插件放映 & v5.1 双版本发行与安装教学
+           ================================================================ */
+        private static void RenderScene10PortableAndEditions(double u, float punch,
             NativeGlassEngine.Session sess, Bitmap dst)
         {
-            double drag = EaseAppleMorph(Clamp01((bu - 0.14) / 0.56));
-            bool landed = bu >= 0.68;
-            double pop = landed ? SpringOut(Clamp01((bu - 0.68) / 0.28)) : 0.0;
+            if (u < 0.45)
+            {
+                // Part A: 跨电脑 .pptx 拖拽分享
+                double bu = u / 0.45;
+                double drag = EaseAppleMorph(Clamp01((bu - 0.10) / 0.58));
+                bool landed = bu >= 0.66;
+                double pop = landed ? SpringOut(Clamp01((bu - 0.66) / 0.28)) : 0.0;
 
-            float dScreenX = 240f, dScreenY = 270f, dScreenW = 620f, dScreenH = 390f;
-            float lScreenX = 1090f, lScreenY = 335f, lScreenW = 590f, lScreenH = 370f;
+                float dScreenX = 240f, dScreenY = 270f, dScreenW = 620f, dScreenH = 390f;
+                float lScreenX = 1090f, lScreenY = 335f, lScreenW = 590f, lScreenH = 370f;
+
+                using (var bgBmp = new Bitmap(W, H, PixelFormat.Format32bppArgb))
+                {
+                    using (var g = CreateGraphics(bgBmp))
+                    {
+                        using (var lg = new LinearGradientBrush(new Rectangle(0, 0, W, H), Color.FromArgb(247, 248, 252), Color.FromArgb(236, 239, 246), 35f))
+                            g.FillRectangle(lg, 0, 0, W, H);
+                        DrawDesktopMonitor(g, dScreenX, dScreenY, dScreenW, dScreenH, _photoBg);
+                        DrawText(g, "我的电脑 · 已装插件", _ffMed, 30f, Color.FromArgb(88, 92, 100), dScreenX + dScreenW * 0.5f, 835f, StringAlignment.Center);
+                        DrawLaptopDevice(g, lScreenX, lScreenY, lScreenW, lScreenH, _photoBg);
+                        DrawText(g, "另一台电脑 / WPS / Mac · 无需插件", _ffMed, 30f, Color.FromArgb(88, 92, 100), lScreenX + lScreenW * 0.5f, 835f, StringAlignment.Center);
+                    }
+                    sess.SetBackground(NativeGlassEngine.BgraSurface.FromBitmap(bgBmp));
+                }
+
+                var cards = new List<Dictionary<string, object>>();
+                cards.Add(StandardGlass(dScreenX + dScreenW * 0.5, dScreenY + dScreenH * 0.5, 340, 190, 36, 4.0, 0, -55));
+                if (landed)
+                {
+                    var rCard = StandardGlass(lScreenX + lScreenW * 0.5, lScreenY + lScreenH * 0.5, 340 * pop, 190 * pop, 36 * pop, 4.0, 0, -55 + bu * 60);
+                    rCard["opacity"] = Clamp01(pop * 1.4);
+                    cards.Add(rCard);
+                }
+                CopyPixelsToBitmap(sess.RenderCardsOpaqueFrame(cards), dst);
+
+                using (var g = CreateGraphics(dst))
+                {
+                    DrawText(g, "换台电脑，依然通透。", _ffSemi, 72f, Color.FromArgb(29, 29, 31), W / 2f, 130f, StringAlignment.Center);
+                    if (!landed)
+                    {
+                        float fx = (float)Lerp(dScreenX + dScreenW * 0.5f, lScreenX + lScreenW * 0.5f, drag);
+                        float fy = (float)Lerp(dScreenY + dScreenH * 0.5f, lScreenY + lScreenH * 0.5f, drag) - (float)(Math.Sin(drag * Math.PI) * 70f);
+                        DrawPptxFileChip(g, fx, fy);
+                        DrawCursor(g, fx + 26f, fy + 22f, bu > 0.10 && bu < 0.66);
+                    }
+                    else
+                    {
+                        DrawCursor(g, lScreenX + lScreenW * 0.5f + 26f, lScreenY + lScreenH * 0.5f + 22f, false);
+                    }
+                }
+                return;
+            }
+
+            // Part B (0.45..1.00): ★ v5.1 双版本发行展示 + 3 步安装教学
+            double eu = (u - 0.45) / 0.55;
+            double pL = SpringOut(Clamp01(eu / 0.40));
+            double pR = SpringOut(Clamp01((eu - 0.10) / 0.40));
 
             using (var bgBmp = new Bitmap(W, H, PixelFormat.Format32bppArgb))
             {
                 using (var g = CreateGraphics(bgBmp))
                 {
-                    using (var lg = new LinearGradientBrush(new Rectangle(0, 0, W, H), Color.FromArgb(247, 248, 252), Color.FromArgb(236, 239, 246), 35f))
-                        g.FillRectangle(lg, 0, 0, W, H);
-
-                    // 左侧：台式电脑（iMac / Studio Display 风格）
-                    DrawDesktopMonitor(g, dScreenX, dScreenY, dScreenW, dScreenH, _photoBg);
-                    DrawText(g, "我的电脑 · 已装插件", _ffMed, 30f, Color.FromArgb(88, 92, 100), dScreenX + dScreenW * 0.5f, 835f, StringAlignment.Center);
-
-                    // 右侧：笔记本电脑（MacBook 风格）
-                    DrawLaptopDevice(g, lScreenX, lScreenY, lScreenW, lScreenH, _photoBg);
-                    DrawText(g, "另一台电脑 · 无需插件", _ffMed, 30f, Color.FromArgb(88, 92, 100), lScreenX + lScreenW * 0.5f, 835f, StringAlignment.Center);
+                    g.Clear(Color.FromArgb(12, 14, 22));
+                    DrawGlowBlob(g, W * 0.28f, H * 0.45f, 720f, Color.FromArgb(145, 10, 132, 255));
+                    DrawGlowBlob(g, W * 0.72f, H * 0.50f, 720f, Color.FromArgb(135, 48, 209, 88));
+                    DrawGlowBlob(g, W * 0.50f, H * 0.85f, 520f, Color.FromArgb(95, 191, 90, 242));
                 }
                 sess.SetBackground(NativeGlassEngine.BgraSurface.FromBitmap(bgBmp));
             }
 
-            // 左侧桌面始终有一块玻璃，右侧笔记本落盘后立刻弹出同样通透的玻璃
-            var cards = new List<Dictionary<string, object>>();
-            cards.Add(StandardGlass(dScreenX + dScreenW * 0.5, dScreenY + dScreenH * 0.5, 340, 190, 36, 4.0, 0, -55));
-            if (landed)
-            {
-                var rCard = StandardGlass(lScreenX + lScreenW * 0.5, lScreenY + lScreenH * 0.5, 340 * pop, 190 * pop, 36 * pop, 4.0, 0, -55 + bu * 60);
-                rCard["opacity"] = Clamp01(pop * 1.4);
-                cards.Add(rCard);
-            }
-            CopyPixelsToBitmap(sess.RenderCardsOpaqueFrame(cards), dst);
+            var edCards = new List<Dictionary<string, object>>();
+            var leftCard = PresetCard("标准玻璃", 570, 505, 680 * (0.9 + 0.1 * pL), 400 * (0.9 + 0.1 * pL), 52, 4.0, -55 + eu * 80);
+            leftCard["opacity"] = Clamp01(pL * 1.4);
+            leftCard["tint"] = 0.14; leftCard["tintColor"] = new double[] { 0.35, 0.65, 1.0 };
+            var rightCard = PresetCard("水晶高透", 1350, 505, 680 * (0.9 + 0.1 * pR), 400 * (0.9 + 0.1 * pR), 52, 4.0, -35 + eu * 80);
+            rightCard["opacity"] = Clamp01(pR * 1.4);
+            rightCard["tint"] = 0.12; rightCard["tintColor"] = new double[] { 0.40, 0.90, 0.65 };
+            edCards.Add(leftCard); edCards.Add(rightCard);
+
+            CopyPixelsToBitmap(sess.RenderCardsOpaqueFrame(edCards), dst);
 
             using (var g = CreateGraphics(dst))
             {
-                DrawText(g, "换台电脑，依然通透。", _ffSemi, 72f, Color.FromArgb(29, 29, 31), W / 2f, 130f, StringAlignment.Center);
+                DrawText(g, "v5.1 双版本发行，按需选择。", _ffSemi, 72f, Color.White, W / 2f, 135f, StringAlignment.Center);
 
-                // 拖动中的 .pptx 文件图标与鼠标
-                if (!landed)
+                if (pL > 0.2)
                 {
-                    float fx = (float)Lerp(dScreenX + dScreenW * 0.5f, lScreenX + lScreenW * 0.5f, drag);
-                    float fy = (float)Lerp(dScreenY + dScreenH * 0.5f, lScreenY + lScreenH * 0.5f, drag) - (float)(Math.Sin(drag * Math.PI) * 70f);
-                    DrawPptxFileChip(g, fx, fy);
-                    DrawCursor(g, fx + 26f, fy + 22f, bu > 0.12 && bu < 0.68);
+                    DrawBadgePill(g, "完整版 · 252.5 KB", 570f, 365f, Color.FromArgb(10, 132, 255), pL);
+                    DrawText(g, "LiquidGlassv5.1.zip", _ffSemi, 42f, Color.White, 570f, 450f, StringAlignment.Center);
+                    DrawText(g, "静态液态玻璃 + 动画录制 + 更新/删除视频", _ffMed, 26f, Color.FromArgb(230, 230, 238, 255), 570f, 520f, StringAlignment.Center);
+                    DrawText(g, "含跨页平滑切换引擎", _ffReg, 24f, Color.FromArgb(200, 210, 220, 240), 570f, 572f, StringAlignment.Center);
                 }
-                else
+                if (pR > 0.2)
                 {
-                    DrawCursor(g, lScreenX + lScreenW * 0.5f + 26f, lScreenY + lScreenH * 0.5f + 22f, false);
+                    DrawBadgePill(g, "纯静态精简版 · 149.2 KB", 1350f, 365f, Color.FromArgb(40, 180, 95), pR);
+                    DrawText(g, "LiquidGlassStaticv5.1.zip", _ffSemi, 42f, Color.White, 1350f, 450f, StringAlignment.Center);
+                    DrawText(g, "零视频编解码模块 · 体积减半更纯粹", _ffMed, 26f, Color.FromArgb(230, 230, 255, 240), 1350f, 520f, StringAlignment.Center);
+                    DrawText(g, "专注高效静态液态玻璃排版", _ffReg, 24f, Color.FromArgb(200, 210, 240, 225), 1350f, 572f, StringAlignment.Center);
                 }
+
+                DrawTutorialBar(g, "安装教程", "关闭 PowerPoint  →  解压双击「安装.bat」 →  重开 PPT 见「液态玻璃」选项卡", W / 2f, 940f, Clamp01(eu * 2.0));
             }
         }
 
         /* ================================================================
-           Scene 9 (41.5 - end): Keynote Finale
+           Scene 11 (73.0 - 79.0s): Keynote Finale (v5.1)
            ================================================================ */
-        private static void RenderScene9Finale(double u, float energy, float punch,
+        private static void RenderScene11Finale(double u, float energy, float punch,
             NativeGlassEngine.Session sess, NativeGlassEngine.BgraSurface bg, Bitmap dst)
         {
             sess.SetBackground(bg);
 
             double enter = EaseOutExpo(Clamp01(u / 0.35));
             double scale = 0.88 + 0.12 * enter;
-            var hero = StandardGlass(W / 2.0, H / 2.0 - 20.0, 880 * scale, 340 * scale, 72 * scale, 4.0, 0, -75 + u * 130);
+            var hero = StandardGlass(W / 2.0, H / 2.0 - 20.0, 920 * scale, 350 * scale, 72 * scale, 4.0, 0, -75 + u * 130);
             hero["bezel"] = 28.0; hero["thickness"] = 60.0; hero["dispersion"] = 0.28; hero["spec"] = 1.45 + energy * 0.25;
             hero["tint"] = 0.06; hero["opacity"] = SmoothStep(0.0, 0.14, u);
 
@@ -885,17 +1224,16 @@ namespace LiquidGlassPromo
                 double ta = SmoothStep(0.08, 0.35, u);
                 double sa = SmoothStep(0.22, 0.50, u);
                 DrawText(g, "Liquid Glass", _ffSemi, 102f, Color.FromArgb((int)(ta * 245), 29, 29, 31), W / 2f, H / 2f - 54f, StringAlignment.Center);
-                DrawText(g, "v5.0  ·  for PowerPoint", _ffMed, 34f, Color.FromArgb((int)(sa * 205), 68, 72, 82), W / 2f, H / 2f + 46f, StringAlignment.Center);
-                DrawText(g, "现已开源，开箱即用。", _ffMed, 32f, Color.FromArgb((int)(sa * 175), 95, 98, 108), W / 2f, H / 2f + 235f, StringAlignment.Center);
+                DrawText(g, "v5.1  ·  for PowerPoint", _ffMed, 34f, Color.FromArgb((int)(sa * 205), 68, 72, 82), W / 2f, H / 2f + 46f, StringAlignment.Center);
+                DrawText(g, "现已开源，开箱即用  ·  github.com/crispyDanJuan/Liquid-Glass", _ffMed, 30f, Color.FromArgb((int)(sa * 185), 88, 92, 104), W / 2f, H / 2f + 238f, StringAlignment.Center);
             }
         }
 
         /* ================================================================
-           原生 PowerPoint UI & 设备绘制（对标真实 Office 界面）
+           原生 PowerPoint UI & 教学组件绘制（v5.1 十键功能区 + 动画窗格）
            ================================================================ */
         private static void DrawNativePowerPointShell(Graphics g, int activeBtnIndex, double pressAmount, int slideThumbIndex)
         {
-            // Office 浅灰底板 (#F3F3F3)
             g.Clear(Color.FromArgb(243, 243, 243));
 
             // 顶部标题栏 (y: 0..48)
@@ -929,23 +1267,28 @@ namespace LiquidGlassPromo
             using (var rpen = new Pen(Color.FromArgb(224, 224, 228), 1.5f))
                 DrawRoundedRectPath(g, rpen, 16f, 94f, W - 36f, 132f, 12f);
 
-            // 分组竖线
-            float[] divXs = { 392f, 515f, 740f, 980f };
+            // 分组竖线（4 组：玻璃 | 预设样式 | 参数与层级 | 动画与切换）
+            float[] divXs = { 312f, 424f, 632f, 1028f };
             using (var dpen = new Pen(Color.FromArgb(230, 232, 236), 1.5f))
                 foreach (float dx in divXs) g.DrawLine(dpen, dx, 108f, dx, 212f);
 
-            // 底部分组名称
-            DrawText(g, "玻璃", _ffReg, 14f, Color.FromArgb(115, 118, 124), 250f, 212f, StringAlignment.Center);
-            DrawText(g, "预设样式", _ffReg, 14f, Color.FromArgb(115, 118, 124), 455f, 212f, StringAlignment.Center);
-            DrawText(g, "参数与层级", _ffReg, 14f, Color.FromArgb(115, 118, 124), 628f, 212f, StringAlignment.Center);
-            DrawText(g, "动画与切换", _ffReg, 14f, Color.FromArgb(115, 118, 124), 855f, 212f, StringAlignment.Center);
+            DrawText(g, "玻璃", _ffReg, 14f, Color.FromArgb(115, 118, 124), 166f, 212f, StringAlignment.Center);
+            DrawText(g, "预设样式", _ffReg, 14f, Color.FromArgb(115, 118, 124), 368f, 212f, StringAlignment.Center);
+            DrawText(g, "参数与层级", _ffReg, 14f, Color.FromArgb(115, 118, 124), 528f, 212f, StringAlignment.Center);
+            DrawText(g, "动画与切换 (v5.1)", _ffReg, 14f, Color.FromArgb(115, 118, 124), 830f, 212f, StringAlignment.Center);
 
-            string[] btns = { "应用玻璃", "刷新背景", "移除玻璃", "样式预设", "参数面板", "上/下移", "录制动画", "页面切换" };
+            string[] btns = {
+                "应用玻璃", "刷新背景", "移除玻璃",
+                "样式预设",
+                "参数面板", "上/下移",
+                "录制动画", "更新视频", "页面切换", "删除视频"
+            };
             for (int i = 0; i < btns.Length; i++)
             {
                 bool active = (i == activeBtnIndex);
+                bool isNewV51 = (i == 7 || i == 9);
                 float sc = active ? (float)(1.0 - pressAmount * 0.08) : 1.0f;
-                float bw = 82f * sc, bh = 94f * sc;
+                float bw = 80f * sc, bh = 92f * sc;
                 float bx = RibbonBtnXs[i] - bw * 0.5f, by = RibbonBtnY - bh * 0.5f - 6f;
 
                 if (active)
@@ -955,13 +1298,18 @@ namespace LiquidGlassPromo
                     using (var hpen = new Pen(Color.FromArgb(170, 196, 62, 28), 2f))
                         DrawRoundedRectPath(g, hpen, bx, by, bw, bh, 8f);
                 }
+                else if (isNewV51)
+                {
+                    using (var nbr = new SolidBrush(Color.FromArgb(14, 0, 120, 212)))
+                        FillRoundedRect(g, nbr, bx, by, bw, bh, 8f);
+                }
 
                 DrawFluentButtonGlyph(g, i, RibbonBtnXs[i], by + 30f, sc);
-                DrawText(g, btns[i], active ? _ffMed : _ffReg, 15f, Color.FromArgb(38, 40, 44),
-                    RibbonBtnXs[i], by + 74f, StringAlignment.Center);
+                DrawText(g, btns[i], active ? _ffMed : _ffReg, 14f, Color.FromArgb(38, 40, 44),
+                    RibbonBtnXs[i], by + 72f, StringAlignment.Center);
             }
 
-            // 左侧缩略图栏 (x: 0..220, y: 236..1040)
+            // 左侧缩略图栏
             using (var sdiv = new Pen(Color.FromArgb(222, 224, 228), 1.5f))
                 g.DrawLine(sdiv, 220f, 236f, 220f, H - 34f);
 
@@ -971,19 +1319,11 @@ namespace LiquidGlassPromo
                 DrawText(g, t.ToString(), _ffReg, 14f, Color.FromArgb(100, 102, 108), 22f, ty + 48f, StringAlignment.Center);
                 using (var tb = new SolidBrush(Color.White))
                     FillRoundedRect(g, tb, 40f, ty, 156f, 92f, 4f);
-                if (t == slideThumbIndex)
-                {
-                    using (var tpen = new Pen(Color.FromArgb(196, 62, 28), 3f))
-                        DrawRoundedRectPath(g, tpen, 40f, ty, 156f, 92f, 4f);
-                }
-                else
-                {
-                    using (var tpen = new Pen(Color.FromArgb(210, 212, 218), 1.2f))
-                        DrawRoundedRectPath(g, tpen, 40f, ty, 156f, 92f, 4f);
-                }
+                using (var tpen = new Pen(t == slideThumbIndex ? Color.FromArgb(196, 62, 28) : Color.FromArgb(210, 212, 218), t == slideThumbIndex ? 3f : 1.2f))
+                    DrawRoundedRectPath(g, tpen, 40f, ty, 156f, 92f, 4f);
             }
 
-            // 中央画布区灰底 (#E8E8E8)
+            // 中央画布区灰底
             using (var ws = new SolidBrush(Color.FromArgb(232, 232, 235)))
                 g.FillRectangle(ws, 221f, 236f, W - 221f, H - 270f);
 
@@ -995,30 +1335,30 @@ namespace LiquidGlassPromo
 
         private static void DrawFluentButtonGlyph(Graphics g, int idx, float cx, float cy, float sc)
         {
-            float s = 20f * sc;
+            float s = 19f * sc;
             using (var penBlue = new Pen(Color.FromArgb(0, 120, 212), 2.4f))
             using (var penDark = new Pen(Color.FromArgb(62, 66, 74), 2.2f))
             {
                 switch (idx)
                 {
-                    case 0: // 应用玻璃：双层重叠方框
+                    case 0: // 应用玻璃
                         g.DrawRectangle(penDark, cx - s, cy - s * 0.8f, s * 1.2f, s * 1.1f);
                         using (var br = new SolidBrush(Color.FromArgb(200, 225, 248)))
                             g.FillRectangle(br, cx - s * 0.35f, cy - s * 0.25f, s * 1.25f, s * 1.1f);
                         g.DrawRectangle(penBlue, cx - s * 0.35f, cy - s * 0.25f, s * 1.25f, s * 1.1f);
                         break;
-                    case 1: // 刷新
+                    case 1: // 刷新背景
                         using (var p = new Pen(Color.FromArgb(33, 163, 102), 2.5f))
                             g.DrawArc(p, cx - s * 0.7f, cy - s * 0.7f, s * 1.4f, s * 1.4f, 30, 290);
                         break;
-                    case 2: // 移除
+                    case 2: // 移除玻璃
                         using (var p = new Pen(Color.FromArgb(209, 52, 56), 2.6f))
                         {
                             g.DrawLine(p, cx - s * 0.6f, cy - s * 0.6f, cx + s * 0.6f, cy + s * 0.6f);
                             g.DrawLine(p, cx + s * 0.6f, cy - s * 0.6f, cx - s * 0.6f, cy + s * 0.6f);
                         }
                         break;
-                    case 6: // 录制动画：星星+轨迹
+                    case 6: // 录制动画
                         using (var p = new Pen(Color.FromArgb(196, 62, 28), 2.5f))
                         {
                             g.DrawEllipse(p, cx - s * 0.75f, cy - s * 0.75f, s * 1.5f, s * 1.5f);
@@ -1026,15 +1366,82 @@ namespace LiquidGlassPromo
                                 g.FillPolygon(br, new[] { new PointF(cx - 4, cy - 8), new PointF(cx + 10, cy), new PointF(cx - 4, cy + 8) });
                         }
                         break;
-                    case 7: // 页面切换：双幻灯片滑动箭头
+                    case 7: // 更新视频 (v5.1)
+                        using (var p = new Pen(Color.FromArgb(0, 120, 212), 2.6f))
+                        {
+                            g.DrawArc(p, cx - s * 0.72f, cy - s * 0.72f, s * 1.44f, s * 1.44f, -45, 290);
+                            using (var br = new SolidBrush(Color.FromArgb(0, 120, 212)))
+                                g.FillPolygon(br, new[] { new PointF(cx + s * 0.55f, cy - s * 0.75f), new PointF(cx + s * 0.85f, cy - s * 0.25f), new PointF(cx + s * 0.25f, cy - s * 0.25f) });
+                        }
+                        break;
+                    case 8: // 页面切换
                         g.DrawRectangle(penDark, cx - s * 0.85f, cy - s * 0.55f, s * 0.9f, s * 1.1f);
                         g.DrawRectangle(penBlue, cx - s * 0.05f, cy - s * 0.55f, s * 0.9f, s * 1.1f);
+                        break;
+                    case 9: // 删除视频 (v5.1)
+                        using (var p = new Pen(Color.FromArgb(209, 52, 56), 2.4f))
+                        {
+                            g.DrawRectangle(p, cx - s * 0.55f, cy - s * 0.45f, s * 1.1f, s * 1.1f);
+                            g.DrawLine(p, cx - s * 0.75f, cy - s * 0.45f, cx + s * 0.75f, cy - s * 0.45f);
+                            g.DrawLine(p, cx - s * 0.2f, cy - s * 0.72f, cx + s * 0.2f, cy - s * 0.72f);
+                        }
                         break;
                     default:
                         g.DrawRectangle(penDark, cx - s * 0.65f, cy - s * 0.65f, s * 1.3f, s * 1.3f);
                         break;
                 }
             }
+        }
+
+        private static void DrawAnimPane(Graphics g, float x, float y, float w, float h, bool orderSwapped, bool cleaned, double swapProg)
+        {
+            using (var sh = new SolidBrush(Color.FromArgb(30, 0, 0, 0)))
+                FillRoundedRect(g, sh, x + 3, y + 4, w, h, 10f);
+            using (var bg = new SolidBrush(Color.FromArgb(250, 250, 252)))
+                FillRoundedRect(g, bg, x, y, w, h, 10f);
+            using (var pen = new Pen(Color.FromArgb(216, 218, 224), 1.5f))
+                DrawRoundedRectPath(g, pen, x, y, w, h, 10f);
+
+            DrawText(g, "动画窗格", _ffSemi, 22f, Color.FromArgb(36, 38, 44), x + 22f, y + 36f, StringAlignment.Near);
+            using (var hline = new Pen(Color.FromArgb(230, 232, 238), 1.2f))
+                g.DrawLine(hline, x + 16f, y + 66f, x + w - 16f, y + 66f);
+
+            string[] titles = { "1  圆角玻璃 01（飞入）", "2  水晶圆环 02（陀螺旋）", "3  烟熏胶囊 03（路径）" };
+            Color[] bars = { Color.FromArgb(40, 180, 95), Color.FromArgb(245, 166, 35), Color.FromArgb(10, 132, 255) };
+            float[] barW = { 130f, 150f, 140f };
+            float[] barX = { 110f, 175f, 220f };
+
+            // 模拟第 1/2 项交换动画顺序
+            float y0 = (float)Lerp(y + 92f, y + 158f, swapProg);
+            float y1 = (float)Lerp(y + 158f, y + 92f, swapProg);
+            float y2 = y + 224f;
+            float[] ys = { y0, y1, y2 };
+
+            for (int i = 0; i < 3; i++)
+            {
+                bool hl = (i == 1 && !cleaned);
+                if (hl)
+                {
+                    using (var hb = new SolidBrush(Color.FromArgb(24, 10, 132, 255)))
+                        FillRoundedRect(g, hb, x + 14f, ys[i] - 4f, w - 28f, 56f, 6f);
+                }
+                DrawText(g, titles[i], _ffReg, 15f, Color.FromArgb(44, 46, 52), x + 24f, ys[i] + 12f, StringAlignment.Near);
+                using (var bb = new SolidBrush(bars[i]))
+                    FillRoundedRect(g, bb, x + barX[i], ys[i] + 28f, barW[i], 14f, 4f);
+            }
+
+            // 底部临时视频同步状态指示
+            float sy = y + 312f;
+            using (var box = new SolidBrush(cleaned ? Color.FromArgb(235, 250, 240) : Color.FromArgb(255, 244, 232)))
+                FillRoundedRect(g, box, x + 18f, sy, w - 36f, 88f, 8f);
+            using (var bp = new Pen(cleaned ? Color.FromArgb(52, 199, 89) : Color.FromArgb(255, 149, 0), 1.5f))
+                DrawRoundedRectPath(g, bp, x + 18f, sy, w - 36f, 88f, 8f);
+
+            string stTitle = cleaned ? "✓ 视频已与最新窗格同步" : (orderSwapped ? "! 顺序已改，等待点「更新视频」" : "已录制 3 段临时视频");
+            string stSub = cleaned ? "已自动清理无用旧视频与接棒图" : "点击功能区「更新视频」一键重渲";
+            DrawText(g, stTitle, _ffSemi, 16f, cleaned ? Color.FromArgb(24, 135, 62) : Color.FromArgb(196, 85, 10),
+                x + 34f, sy + 28f, StringAlignment.Near);
+            DrawText(g, stSub, _ffReg, 14f, Color.FromArgb(80, 84, 92), x + 34f, sy + 60f, StringAlignment.Near);
         }
 
         private static void DrawNativeSlideCanvas(Graphics g, float x, float y, float w, float h, bool showPhoto)
@@ -1117,13 +1524,11 @@ namespace LiquidGlassPromo
 
         private static void DrawDesktopMonitor(Graphics g, float sx, float sy, float sw, float sh, Bitmap screenImg)
         {
-            // 金属支架底座
             using (var stand = new SolidBrush(Color.FromArgb(198, 202, 210)))
             {
                 g.FillRectangle(stand, sx + sw * 0.5f - 48f, sy + sh + 26f, 96f, 82f);
                 FillRoundedRect(g, stand, sx + sw * 0.5f - 115f, sy + sh + 102f, 230f, 14f, 7f);
             }
-            // 显示器外框
             using (var bezel = new SolidBrush(Color.FromArgb(28, 30, 36)))
                 FillRoundedRect(g, bezel, sx - 16f, sy - 16f, sw + 32f, sh + 52f, 20f);
             if (screenImg != null)
@@ -1132,12 +1537,10 @@ namespace LiquidGlassPromo
 
         private static void DrawLaptopDevice(Graphics g, float sx, float sy, float sw, float sh, Bitmap screenImg)
         {
-            // 屏幕外盖
             using (var bezel = new SolidBrush(Color.FromArgb(28, 30, 36)))
                 FillRoundedRect(g, bezel, sx - 14f, sy - 14f, sw + 28f, sh + 28f, 16f);
             if (screenImg != null)
                 g.DrawImage(screenImg, sx, sy, sw, sh);
-            // 笔记本铝制底座
             using (var baseBr = new SolidBrush(Color.FromArgb(196, 200, 208)))
                 FillRoundedRect(g, baseBr, sx - 58f, sy + sh + 14f, sw + 116f, 22f, 10f);
             using (var notch = new SolidBrush(Color.FromArgb(150, 155, 165)))
@@ -1155,11 +1558,53 @@ namespace LiquidGlassPromo
             DrawText(g, ".pptx", _ffSemi, 32f, Color.White, cx, cy, StringAlignment.Center);
         }
 
-        private static void DrawTitlePill(Graphics g, string text, float cx, float cy)
+        private static void DrawTitlePill(Graphics g, string text, float cx, float cy, float w = 440f)
         {
             using (var br = new SolidBrush(Color.FromArgb(228, 28, 30, 36)))
-                FillRoundedRect(g, br, cx - 220f, cy - 36f, 440f, 72f, 36f);
-            DrawText(g, text, _ffSemi, 36f, Color.White, cx, cy, StringAlignment.Center);
+                FillRoundedRect(g, br, cx - w * 0.5f, cy - 34f, w, 68f, 34f);
+            DrawText(g, text, _ffSemi, 32f, Color.White, cx, cy, StringAlignment.Center);
+        }
+
+        private static void DrawBadgePill(Graphics g, string text, float cx, float cy, Color accent, double alpha)
+        {
+            alpha = Clamp01(alpha);
+            if (alpha <= 0.02) return;
+            float w;
+            using (var f = new Font(_ffSemi, 21f, FontStyle.Regular, GraphicsUnit.Pixel))
+                w = Math.Max(200f, g.MeasureString(text, f).Width + 56f);
+            using (var br = new SolidBrush(Color.FromArgb((int)(alpha * 228), accent.R, accent.G, accent.B)))
+                FillRoundedRect(g, br, cx - w * 0.5f, cy - 23f, w, 46f, 23f);
+            using (var pen = new Pen(Color.FromArgb((int)(alpha * 110), 255, 255, 255), 1.5f))
+                DrawRoundedRectPath(g, pen, cx - w * 0.5f, cy - 23f, w, 46f, 23f);
+            DrawText(g, text, _ffSemi, 21f, Color.FromArgb((int)(alpha * 255), 255, 255, 255), cx, cy, StringAlignment.Center);
+        }
+
+        private static void DrawTutorialBar(Graphics g, string tag, string desc, float cx, float cy, double alpha)
+        {
+            alpha = Clamp01(alpha);
+            if (alpha <= 0.02) return;
+            float tagTextW, descTextW;
+            using (var ft = new Font(_ffSemi, 18f, FontStyle.Regular, GraphicsUnit.Pixel))
+                tagTextW = g.MeasureString(tag, ft).Width;
+            using (var fd = new Font(_ffMed, 22f, FontStyle.Regular, GraphicsUnit.Pixel))
+                descTextW = g.MeasureString(desc, fd).Width;
+            float tagW = Math.Max(110f, tagTextW + 34f);
+            float totalW = Math.Min(1720f, tagW + descTextW + 58f);
+            float x0 = cx - totalW * 0.5f;
+
+            using (var sh = new SolidBrush(Color.FromArgb((int)(alpha * 48), 0, 0, 0)))
+                FillRoundedRect(g, sh, x0 + 2f, cy - 28f, totalW, 60f, 30f);
+            using (var br = new SolidBrush(Color.FromArgb((int)(alpha * 226), 18, 20, 28)))
+                FillRoundedRect(g, br, x0, cy - 30f, totalW, 60f, 30f);
+            using (var pen = new Pen(Color.FromArgb((int)(alpha * 90), 255, 255, 255), 1.5f))
+                DrawRoundedRectPath(g, pen, x0, cy - 30f, totalW, 60f, 30f);
+
+            using (var tbr = new SolidBrush(Color.FromArgb((int)(alpha * 245), 10, 132, 255)))
+                FillRoundedRect(g, tbr, x0 + 10f, cy - 20f, tagW, 40f, 20f);
+            DrawText(g, tag, _ffSemi, 18f, Color.FromArgb((int)(alpha * 255), 255, 255, 255),
+                x0 + 10f + tagW * 0.5f, cy, StringAlignment.Center);
+            DrawText(g, desc, _ffMed, 22f, Color.FromArgb((int)(alpha * 245), 240, 244, 252),
+                x0 + 24f + tagW, cy, StringAlignment.Near);
         }
 
         private static void DrawCursor(Graphics g, float x, float y, bool pressed)
@@ -1184,9 +1629,9 @@ namespace LiquidGlassPromo
         {
             if (alpha <= 0.01) return;
             using (var br = new SolidBrush(Color.FromArgb((int)(alpha * 220), 20, 22, 28)))
-                FillRoundedRect(g, br, cx - 240f, cy - 36f, 480f, 72f, 36f);
+                FillRoundedRect(g, br, cx - 240f, cy - 34f, 480f, 68f, 34f);
             using (var pen = new Pen(Color.FromArgb((int)(alpha * 140), 255, 255, 255), 2f))
-                DrawRoundedRectPath(g, pen, cx - 240f, cy - 36f, 480f, 72f, 36f);
+                DrawRoundedRectPath(g, pen, cx - 240f, cy - 34f, 480f, 68f, 34f);
             DrawText(g, text, _ffSemi, 30f, Color.FromArgb((int)(alpha * 255), 255, 255, 255), cx, cy, StringAlignment.Center);
         }
 
@@ -1223,7 +1668,7 @@ namespace LiquidGlassPromo
                 DrawGlowBlob(g, W * 0.84f, H * 0.40f, 820f, Color.FromArgb(135, 191, 90, 242));
                 DrawGlowBlob(g, W * 0.78f, H * 0.85f, 740f, Color.FromArgb(120, 255, 55, 95));
 
-                float[] rowYs = { 340f, 605f, 870f };
+                float[] rowYs = { 320f, 575f, 830f };
                 Color[] leftCols = { Color.FromArgb(220, 50, 215, 255), Color.FromArgb(220, 191, 90, 242), Color.FromArgb(220, 48, 209, 88) };
                 Color[] rightCols = { Color.FromArgb(220, 255, 110, 180), Color.FromArgb(220, 255, 159, 10), Color.FromArgb(220, 10, 132, 255) };
                 for (int r = 0; r < 3; r++)
@@ -1448,7 +1893,7 @@ namespace LiquidGlassPromo
         private static GraphicsPath CreateRoundedPath(float x, float y, float w, float h, float r)
         {
             var path = new GraphicsPath();
-            float d = Math.Max(2f, r * 2f);
+            float d = Math.Min(Math.Min(Math.Max(2f, w), Math.Max(2f, h)), Math.Max(2f, r * 2f));
             path.AddArc(x, y, d, d, 180, 90);
             path.AddArc(x + w - d, y, d, d, 270, 90);
             path.AddArc(x + w - d, y + h - d, d, d, 0, 90);
