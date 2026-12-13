@@ -49,9 +49,9 @@ namespace LiquidGlassPromo
         };
 
         private static readonly double[] KeyframeTimes = {
-            3.2, 9.2, 13.8, 21.0,
-            25.0, 31.5, 41.8, 46.2,
-            52.2, 63.5, 74.0, 80.5
+            3.2, 9.2, 13.8, 19.8,
+            25.0, 29.0, 32.5, 41.8,
+            46.2, 52.2, 63.5, 74.0
         };
 
         // v5.1 十键 Ribbon 中心 X 坐标（用于宏距放大特写）
@@ -463,100 +463,91 @@ namespace LiquidGlassPromo
                 sess.SetBackground(NativeGlassEngine.BgraSurface.FromBitmap(bgBmp));
             }
 
-            // 3 个节奏清晰的特写教学动作：
-            // 0.00..0.34: 拖动「背景模糊」滑块 + 特写数值框变化
-            // 0.34..0.64: 鼠标点进数字框直接键盘输入数字 + 双击参数名恢复默认
-            // 0.64..1.00: 展示内置材质切换（水晶高透 / 冰晶 / 液态金属三联对比条）
+            // 3 个节奏清晰且互不干扰的单控件特写动作：
+            // 0.00..0.38: 鼠标抓住「背景模糊」圆钮平滑向右拖动（0 -> 24 px），其余滑块保持不动
+            // 0.38..0.68: 鼠标点进右侧数字框，框底出现 Fluent 蓝线，数值改为 8 px（平滑过渡不突跳）
+            // 0.68..1.00: 鼠标移动到「背景模糊」参数名称并双击，背景模糊一键恢复默认 0 px
             if (u < 0.66)
             {
                 double pu = u / 0.66;
-                double blurNorm, dispNorm, tintMix;
-                if (pu < 0.45)
+                double blurNorm;
+                if (pu < 0.38)
                 {
-                    double t1 = SmoothStep(0.05, 0.40, pu);
-                    blurNorm = t1 * 0.75; // 0 -> 24px
-                    dispNorm = 0.25;
-                    tintMix = 0.0;
+                    double t1 = EaseInOutCubic(Clamp01((pu - 0.04) / 0.30));
+                    blurNorm = t1 * 0.75; // 0 -> 24 px
                 }
-                else if (pu < 0.72)
+                else if (pu < 0.68)
                 {
-                    // 键盘直接输入数字把模糊改成 8px
-                    blurNorm = pu < 0.56 ? 0.75 : 0.25;
-                    dispNorm = 0.25 + SmoothStep(0.55, 0.72, pu) * 0.65;
-                    tintMix = 0.0;
+                    double t2 = EaseInOutCubic(Clamp01((pu - 0.50) / 0.12));
+                    blurNorm = Lerp(0.75, 0.25, t2); // 24 -> 8 px
                 }
                 else
                 {
-                    // 双击参数名恢复默认
-                    blurNorm = pu > 0.84 ? 0.0 : 0.25;
-                    dispNorm = pu > 0.84 ? 0.22 : 0.90;
-                    tintMix = SmoothStep(0.75, 0.92, pu);
+                    double t3 = EaseInOutCubic(Clamp01((pu - 0.80) / 0.12));
+                    blurNorm = Lerp(0.25, 0.0, t3); // 8 -> 0 px (双击恢复默认)
                 }
 
+                double dispVal = 0.22; // 固定不变，不无端乱跳
                 double blurVal = blurNorm * 32.0;
-                double dispVal = dispNorm;
-                double tintAmt = Lerp(0.04, 0.26, tintMix);
-                double[] tintCol = { Lerp(1.0, 0.42, tintMix), Lerp(1.0, 0.82, tintMix), 1.0 };
+                double tintAmt = 0.04;
+                double[] tintCol = { 1.0, 1.0, 1.0 };
 
-                var preview = StandardGlass(560, 560, 740, 440, 64, 4.0, 0, -55 + u * 90);
+                var preview = StandardGlass(560, 560, 740, 440, 64, 4.0, 0, -55 + u * 80);
                 preview["blur"] = blurVal;
                 preview["dispersion"] = dispVal;
-                preview["dispDepth"] = 0.18 + dispVal * 0.36;
-                preview["bezel"] = 24 + dispVal * 12;
-                preview["thickness"] = 56 + dispVal * 26;
+                preview["dispDepth"] = 0.18;
+                preview["bezel"] = 24.0;
+                preview["thickness"] = 56.0;
                 preview["tint"] = tintAmt;
                 preview["tintColor"] = tintCol;
-                preview["spec"] = 1.40 + energy * 0.22;
+                preview["spec"] = 1.40 + energy * 0.20;
 
                 CopyPixelsToBitmap(sess.RenderOpaqueFrame(preview), dst);
 
                 using (var g = CreateGraphics(dst))
                 {
-                    // 放大版特写右侧参数面板（宽 540px，字号更大更清晰！）
                     float px = 1280f, py = 75f, pw = 560f, ph = 930f;
                     float sx = px + 42f, sw = pw - 84f;
                     float ty1 = py + 235f, ty2 = py + 390f, ty3 = py + 545f, swatchY = py + 760f;
 
                     DrawMacroParamPane(g, px, py, pw, ph, sx, sw, ty1, ty2, ty3, swatchY,
-                        blurNorm, dispNorm, tintMix,
-                        typingBox: (pu >= 0.45 && pu < 0.60),
-                        resetFlash: (pu >= 0.82 && pu <= 0.96));
+                        blurNorm, dispVal, 0.0,
+                        typingBox: (pu >= 0.44 && pu < 0.65),
+                        resetFlash: (pu >= 0.78 && pu <= 0.94));
 
-                    // 左侧上方教学步骤指示
-                    string subTip = pu < 0.45
-                        ? "① 拖动滑块，左侧玻璃实时跟着变"
-                        : (pu < 0.72 ? "② 点进右边数字框，可直接键盘输精准数值" : "③ 双击参数名称（如「背景模糊」），立刻恢复默认");
+                    string subTip = pu < 0.38
+                        ? "① 拖动滑块：约 90ms 防抖刷新，所调即所见"
+                        : (pu < 0.68 ? "② 点进右边数字框，可直接键盘输入精准数值" : "③ 双击参数名称（如「背景模糊」），立刻恢复默认");
                     DrawTutorialSidePanel(g, "02", "16 项光影参数微调特写", subTip, 120f, 100f, 880f, 1.0, compact: true);
 
-                    DrawText(g, string.Format("模糊 {0:0} px  ·  色散 {1:0.00}  ·  着色 {2:0}%", blurVal, dispVal, tintAmt * 100),
-                        _ffMed, 30f, Color.FromArgb(240, 244, 248, 255), 560f, 560f, StringAlignment.Center);
+                    DrawText(g, string.Format("背景模糊  {0:0} px", blurVal),
+                        _ffMed, 34f, Color.FromArgb(240, 244, 248, 255), 560f, 560f, StringAlignment.Center);
 
-                    // 精确交互光标
                     float mx, my; bool pressed = false;
-                    if (pu < 0.45)
+                    if (pu < 0.38)
                     {
-                        mx = sx + (float)(sw * blurNorm); my = ty1; pressed = pu > 0.05;
+                        mx = sx + (float)(sw * blurNorm); my = ty1; pressed = pu >= 0.04 && pu <= 0.34;
                     }
-                    else if (pu < 0.72)
+                    else if (pu < 0.68)
                     {
                         float boxX = sx + sw - 46f, boxY = ty1 - 38f;
-                        double mt = SmoothStep(0.45, 0.52, pu);
+                        double mt = EaseOutCubic(Clamp01((pu - 0.38) / 0.09));
                         mx = (float)Lerp(sx + sw * 0.75f, boxX, mt);
                         my = (float)Lerp(ty1, boxY, mt);
-                        pressed = pu >= 0.51 && pu <= 0.57;
+                        pressed = pu >= 0.46 && pu <= 0.52;
                     }
                     else
                     {
                         float lblX = sx + 55f, lblY = ty1 - 38f;
-                        double mt = SmoothStep(0.72, 0.80, pu);
+                        double mt = EaseOutCubic(Clamp01((pu - 0.68) / 0.10));
                         mx = (float)Lerp(sx + sw - 46f, lblX, mt);
                         my = lblY;
-                        pressed = (pu >= 0.81 && pu <= 0.86);
-                        if (pu >= 0.81 && pu <= 0.96)
+                        pressed = (pu >= 0.78 && pu <= 0.84);
+                        if (pu >= 0.78 && pu <= 0.94)
                         {
-                            double rip = Clamp01((pu - 0.81) / 0.15);
+                            double rip = Clamp01((pu - 0.78) / 0.16);
                             float rr = (float)(16 + rip * 44);
-                            using (var pen = new Pen(Color.FromArgb((int)((1.0 - rip) * 230), 10, 132, 255), 3.5f))
+                            using (var pen = new Pen(Color.FromArgb((int)((1.0 - rip) * 230), 196, 62, 28), 3.5f))
                                 g.DrawEllipse(pen, lblX - rr, lblY - rr, rr * 2, rr * 2);
                         }
                     }
@@ -599,21 +590,24 @@ namespace LiquidGlassPromo
         }
 
         /* ================================================================
-           Chapter 4 (26.5 - 36.5s): 特写教学 03 — 放大镜看拖动折射 + 复制不丢选区
+           Chapter 4 (26.5 - 36.5s): 特写教学 03 — 拖动跟手预览 → 松手重算折射 + 复制不丢选区
            ================================================================ */
         private static void RenderCh4DragLoupeAndCopy(double u, float punch,
             NativeGlassEngine.Session sess, Bitmap dst)
         {
+            // 严格还原真实插件行为，不夸大：
+            // 0.00..0.42: 拖动阶段 — 玻璃先以「原位置快照」跟手移动预览（底图还是蓝色方块折射，不实时重算）
+            // 0.42..0.64: 松手停稳 ~0.6s 后 — 刷新扫描线扫过，重新抓取红色圆/背景并更新折射，再上 2.3x 放大镜看新边缘
+            // 0.64..1.00: Ctrl+C / Ctrl+V 复制到右侧 + 展示 v5.1 选区框保持不丢失
             using (var bgBmp = new Bitmap(W, H, PixelFormat.Format32bppArgb))
             {
                 using (var g = CreateGraphics(bgBmp))
                 {
                     g.Clear(Color.FromArgb(245, 247, 252));
-                    // 多彩高对比几何网格背景，放大镜下折射畸变极其震撼！
                     using (var b1 = new SolidBrush(Color.FromArgb(0, 122, 255)))
                         FillRoundedRect(g, b1, 140f, 340f, 440f, 520f, 46f);
                     using (var b2 = new SolidBrush(Color.FromArgb(255, 55, 95)))
-                        g.FillEllipse(b2, 500f, 410f, 420f, 420f);
+                        g.FillEllipse(b2, 520f, 410f, 420f, 420f);
                     using (var b3 = new SolidBrush(Color.FromArgb(48, 209, 88)))
                         FillRoundedRect(g, b3, 1080f, 330f, 360f, 260f, 40f);
                     using (var b4 = new SolidBrush(Color.FromArgb(255, 159, 10)))
@@ -627,67 +621,123 @@ namespace LiquidGlassPromo
                             g.ResetClip();
                         }
                     }
-                    DrawText(g, "DRAG & COPY", _ffSemi, 125f, Color.FromArgb(30, 29, 29, 31), W / 2f, 610f, StringAlignment.Center);
                 }
                 sess.SetBackground(NativeGlassEngine.BgraSurface.FromBitmap(bgBmp));
             }
 
-            double dragT = EaseInOutCubic(Clamp01(u / 0.48));
-            double x1 = Lerp(380, 740, dragT);
-            double y1 = Lerp(560, 520, dragT);
-            var c1 = StandardGlass(x1, y1, 460, 290, 52, 4.0, 0, -55 + u * 80);
-            c1["bezel"] = 28.0; c1["thickness"] = 66.0; c1["dispersion"] = 0.45; c1["spec"] = 1.45;
+            double originX = 360.0, originY = 560.0;
+            double destX = 760.0, destY = 530.0;
+            double dragT = EaseInOutCubic(Clamp01((u - 0.04) / 0.36));
+            double x1 = Lerp(originX, destX, dragT);
+            double y1 = Lerp(originY, destY, dragT);
+            bool releasedAndRefreshed = u >= 0.48;
+            bool copied = u >= 0.66;
 
-            bool copied = u >= 0.54;
-            double pop2 = copied ? SpringOut(Clamp01((u - 0.54) / 0.26)) : 0.0;
-            double x2 = Lerp(x1 + 40, 1410, EaseOutExpo(Clamp01((u - 0.56) / 0.30)));
-            double y2 = Lerp(y1 + 20, 610, EaseOutExpo(Clamp01((u - 0.56) / 0.30)));
-
-            var cards = new List<Dictionary<string, object>> { c1 };
-            if (copied)
+            if (!releasedAndRefreshed)
             {
-                var c2 = StandardGlass(x2, y2, 460 * (0.92 + 0.08 * pop2), 290 * (0.92 + 0.08 * pop2), 52, 4.0, 0, -45 + u * 90);
-                c2["bezel"] = 28.0; c2["thickness"] = 66.0; c2["dispersion"] = 0.45; c2["spec"] = 1.45;
-                c2["opacity"] = Clamp01(pop2 * 1.4);
-                cards.Add(c2);
+                // 拖动中 & 松手前等待期：先按起点的蓝色背景渲染出「原玻璃快照」，再将该快照平移到当前拖动手势位置！
+                var origCard = StandardGlass(originX, originY, 460, 290, 52, 4.0, 0, -55);
+                origCard["bezel"] = 28.0; origCard["thickness"] = 66.0; origCard["dispersion"] = 0.45; origCard["spec"] = 1.45;
+
+                CopyPixelsToBitmap(sess.Bg.Pixels, dst);
+                using (var origBmp = new Bitmap(W, H, PixelFormat.Format32bppArgb))
+                {
+                    CopyPixelsToBitmap(sess.RenderOpaqueFrame(origCard), origBmp);
+                    using (var g = CreateGraphics(dst))
+                    using (var path = CreateRoundedPath((float)(x1 - 230), (float)(y1 - 145), 460f, 290f, 52f))
+                    {
+                        g.SetClip(path);
+                        g.DrawImage(origBmp,
+                            new RectangleF((float)(x1 - 230), (float)(y1 - 145), 460f, 290f),
+                            new RectangleF((float)(originX - 230), (float)(originY - 145), 460f, 290f),
+                            GraphicsUnit.Pixel);
+                        g.ResetClip();
+                        using (var p = new Pen(Color.FromArgb(200, 255, 255, 255), 2f))
+                            g.DrawPath(p, path);
+                    }
+                }
+            }
+            else
+            {
+                // 松手 0.6s 后已重截新背景并刷新折射！
+                var c1 = StandardGlass(x1, y1, 460, 290, 52, 4.0, 0, -55 + u * 60);
+                c1["bezel"] = 28.0; c1["thickness"] = 66.0; c1["dispersion"] = 0.45; c1["spec"] = 1.45;
+
+                var cards = new List<Dictionary<string, object>> { c1 };
+                if (copied)
+                {
+                    double pop2 = SpringOut(Clamp01((u - 0.66) / 0.22));
+                    double x2 = Lerp(x1 + 40, 1410, EaseOutExpo(Clamp01((u - 0.68) / 0.24)));
+                    double y2 = Lerp(y1 + 20, 610, EaseOutExpo(Clamp01((u - 0.68) / 0.24)));
+                    var c2 = StandardGlass(x2, y2, 460 * (0.92 + 0.08 * pop2), 290 * (0.92 + 0.08 * pop2), 52, 4.0, 0, -45 + u * 70);
+                    c2["bezel"] = 28.0; c2["thickness"] = 66.0; c2["dispersion"] = 0.45; c2["spec"] = 1.45;
+                    c2["opacity"] = Clamp01(pop2 * 1.4);
+                    cards.Add(c2);
+                }
+                CopyPixelsToBitmap(sess.RenderCardsOpaqueFrame(cards), dst);
             }
 
-            CopyPixelsToBitmap(sess.RenderCardsOpaqueFrame(cards), dst);
-
-            // 前半段用圆形放大镜 2.4x 追踪玻璃边缘，直观展示松手实时重算的边缘折光！
-            if (u < 0.54)
+            // 松手刷新完成之后，再放大镜查看新位置的边缘折光
+            if (u >= 0.50 && u < 0.66)
             {
                 float loupeSrcX = (float)(x1 + 215), loupeSrcY = (float)(y1 - 95);
-                DrawCircularLoupe(dst, loupeSrcX, loupeSrcY, loupeSrcX + 210f, loupeSrcY - 120f, 155f, 2.35f,
-                    "边缘折光随背景实时重算");
+                DrawCircularLoupe(dst, loupeSrcX, loupeSrcY, loupeSrcX + 215f, loupeSrcY - 115f, 150f, 2.30f,
+                    "松手停稳后 · 已重抓红圆背景刷新");
             }
 
             using (var g = CreateGraphics(dst))
             {
-                string title = copied ? "Ctrl+C / Ctrl+V 复制，自动抓取新背景" : "直接拖动玻璃，松手自动刷新折射";
-                string sub = copied
-                    ? "v5.1 选区修复：重渲染替换图片后，依然完整保留你的多选/单选状态"
-                    : "拖动过程中先看实时透明位置预览，松手立刻重算高清晰度边缘光影";
+                string title, sub;
+                if (u < 0.42)
+                {
+                    title = "拖动中：先用当前画面跟手预览";
+                    sub = "拖动时不实时重算新背景，保证拖拽跟手流畅；显示的是原位置的蓝色方块折射";
+                }
+                else if (u < 0.66)
+                {
+                    title = "松手停稳 ~0.6s 后：自动重抓新背景";
+                    sub = "插件在后台自动重新截取下方红圆背景并回贴高清折射（非拖动中即时重绘）";
+                }
+                else
+                {
+                    title = "Ctrl+C / Ctrl+V 复制，自动补全并刷新";
+                    sub = "v5.1 选区修复：复制或刷新重渲染替换图片后，依然完整保留你的原有选区";
+                }
 
                 DrawTutorialSidePanel(g, "03", title, sub, 110f, 68f, 1180f, 1.0, compact: true);
 
-                if (copied && u >= 0.72)
+                // 松手那一瞬间的“后台刷新”光条
+                if (u >= 0.47 && u <= 0.54)
                 {
-                    // 画绿色/蓝色选区保留框（8 个控制点），直观说明 v5.1 不丢选区
-                    float bx = (float)(x2 - 230), by = (float)(y2 - 145);
-                    using (var pen = new Pen(Color.FromArgb(220, 10, 132, 255), 3f))
-                        g.DrawRectangle(pen, bx, by, 460f, 290f);
-                    DrawSelectionHandles(g, bx, by, 460f, 290f);
-                    DrawBadgePill(g, "v5.1 · 刷新重渲染后选区不丢失", (float)x2, by - 36f, Color.FromArgb(10, 132, 255), SmoothStep(0.72, 0.84, u));
+                    double sp = (u - 0.47) / 0.07;
+                    float sx = (float)Lerp(x1 - 230, x1 + 230, sp);
+                    using (var pen = new Pen(Color.FromArgb(220, 10, 132, 255), 4f))
+                        g.DrawLine(pen, sx, (float)(y1 - 145), sx, (float)(y1 + 145));
                 }
 
-                if (u >= 0.48 && u <= 0.76)
-                    DrawKeycapPill(g, "Ctrl + C   →   Ctrl + V", W / 2f, 975f, 1.0 - Math.Abs(u - 0.62) / 0.14);
+                if (u >= 0.41 && u < 0.48)
+                    DrawBadgePill(g, "已松手 · 停稳 0.6s 后自动重截背景…", (float)x1, (float)(y1 - 180), Color.FromArgb(230, 130, 20), 1.0);
 
-                if (!copied)
-                    DrawCursor(g, (float)x1 + 60f, (float)y1 + 50f, u > 0.06 && u < 0.48, scale: 1.25f);
-                else
+                if (copied)
+                {
+                    double x2 = Lerp(x1 + 40, 1410, EaseOutExpo(Clamp01((u - 0.68) / 0.24)));
+                    double y2 = Lerp(y1 + 20, 610, EaseOutExpo(Clamp01((u - 0.68) / 0.24)));
+                    if (u >= 0.80)
+                    {
+                        float bx = (float)(x2 - 230), by = (float)(y2 - 145);
+                        using (var pen = new Pen(Color.FromArgb(220, 10, 132, 255), 3f))
+                            g.DrawRectangle(pen, bx, by, 460f, 290f);
+                        DrawSelectionHandles(g, bx, by, 460f, 290f);
+                        DrawBadgePill(g, "v5.1 · 重渲染后选区不丢失", (float)x2, by - 36f, Color.FromArgb(10, 132, 255), SmoothStep(0.80, 0.90, u));
+                    }
+                    if (u <= 0.82)
+                        DrawKeycapPill(g, "Ctrl + C   →   Ctrl + V", W / 2f, 975f, SmoothStep(0.64, 0.72, u));
                     DrawCursor(g, (float)x2 + 60f, (float)y2 + 50f, false, scale: 1.25f);
+                }
+                else
+                {
+                    DrawCursor(g, (float)x1 + 60f, (float)y1 + 50f, u >= 0.04 && u < 0.41, scale: 1.25f);
+                }
             }
         }
 
@@ -1268,17 +1318,22 @@ namespace LiquidGlassPromo
             val = Clamp01(val);
             if (resetHighlight)
             {
-                using (var rbr = new SolidBrush(Color.FromArgb(45, 10, 132, 255)))
+                using (var rbr = new SolidBrush(Color.FromArgb(35, 10, 132, 255)))
                     FillRoundedRect(g, rbr, sx - 6f, ty - 56f, 130f, 34f, 8f);
             }
             DrawText(g, label, resetHighlight ? _ffSemi : _ffReg, 22f,
                 resetHighlight ? Color.FromArgb(10, 132, 255) : Color.FromArgb(46, 50, 58),
                 sx, ty - 39f, StringAlignment.Near);
 
-            using (var vbg = new SolidBrush(typingHighlight ? Color.FromArgb(230, 242, 255) : Color.White))
+            using (var vbg = new SolidBrush(typingHighlight ? Color.FromArgb(236, 244, 255) : Color.White))
                 FillRoundedRect(g, vbg, sx + sw - 96f, ty - 56f, 96f, 34f, 6f);
-            using (var vpen = new Pen(typingHighlight ? Color.FromArgb(10, 132, 255) : Color.FromArgb(215, 218, 224), typingHighlight ? 2f : 1.2f))
+            using (var vpen = new Pen(typingHighlight ? Color.FromArgb(10, 132, 255) : Color.FromArgb(215, 218, 224), 1.4f))
                 DrawRoundedRectPath(g, vpen, sx + sw - 96f, ty - 56f, 96f, 34f, 6f);
+            if (typingHighlight)
+            {
+                using (var apen = new Pen(Color.FromArgb(10, 132, 255), 3f))
+                    g.DrawLine(apen, sx + sw - 92f, ty - 23f, sx + sw - 4f, ty - 23f);
+            }
             DrawText(g, valTxt, _ffMed, 17f, Color.FromArgb(38, 42, 48), sx + sw - 48f, ty - 39f, StringAlignment.Center);
 
             using (var tr = new SolidBrush(Color.FromArgb(224, 226, 232)))
@@ -1289,11 +1344,16 @@ namespace LiquidGlassPromo
                 using (var fb = new SolidBrush(Color.FromArgb(196, 62, 28)))
                     FillRoundedRect(g, fb, sx, ty - 4f, fw, 8f, 4f);
             }
+            // Fluent 2 双层圆钮（匹配真实 ParamPaneUI.cs 外观）
             float kx = sx + fw;
+            using (var sh = new SolidBrush(Color.FromArgb(30, 0, 0, 0)))
+                g.FillEllipse(sh, kx - 14f, ty - 12f, 28f, 28f);
             using (var kb = new SolidBrush(Color.White))
                 g.FillEllipse(kb, kx - 13f, ty - 13f, 26f, 26f);
-            using (var kp = new Pen(Color.FromArgb(196, 62, 28), 3.5f))
+            using (var kp = new Pen(Color.FromArgb(190, 195, 205), 1.6f))
                 g.DrawEllipse(kp, kx - 13f, ty - 13f, 26f, 26f);
+            using (var kin = new SolidBrush(Color.FromArgb(196, 62, 28)))
+                g.FillEllipse(kin, kx - 6.5f, ty - 6.5f, 13f, 13f);
         }
 
         private static void DrawSelectionHandles(Graphics g, float x, float y, float w, float h)
