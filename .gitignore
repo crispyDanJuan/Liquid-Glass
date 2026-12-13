@@ -5,6 +5,8 @@ tools/pptest/bin/
 tools/pptest/obj/
 tools/enctest/bin/
 tools/enctest/obj/
+tools/promo/bin/
+tools/promo/obj/
 dist/
 
 # ---- 依赖（npm i 可恢复） ----

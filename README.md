@@ -1,4 +1,4 @@
-# Liquid Glass · PowerPoint 液态玻璃加载项（v5.0）
+# Liquid Glass · PowerPoint 液态玻璃加载项（v5.1）
 
 本工具v4.0以后的版本使用Gemini 4制作，v3.5以前的版本使用DeepSeek V4.1 Flash、Kimi K3.1 Pro进行制作。
 
@@ -38,7 +38,7 @@
 
 ### 普通用户安装（推荐）
 
-1. 到 [Releases](../../releases) 下载 **`LiquidGlassv5.0.zip`** 并解压到任意目录（路径不要包含特殊符号，中文路径没问题）。
+1. 到 [Releases](../../releases) 下载 **`LiquidGlassv5.1.zip`**（或纯静态精简版 **`LiquidGlassStaticv5.1.zip`**）并解压到任意目录（路径不要包含特殊符号，中文路径没问题）。
 2. 先关闭 PowerPoint，双击 **`安装.bat`**。
    - 不需要管理员权限，只写入当前用户（`HKCU` 注册表 + `%APPDATA%\LiquidGlass`）。
    - 安装脚本会自动检查系统环境并注册 PowerPoint 加载项与右侧任务窗格。
@@ -82,10 +82,11 @@ dotnet build plugin\csaddin\LiquidGlassAddin.csproj -c Release
 powershell -ExecutionPolicy Bypass -File plugin\install-cs.ps1
 ```
 
-打包独立发行版（生成 `dist\LiquidGlassv5.0.zip`）：
+打包独立发行版（生成 `dist\LiquidGlassv5.1.zip` 与纯静态版 `dist\LiquidGlassStaticv5.1.zip`）：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File tools\build-dist.ps1 -Version 5.0
+powershell -ExecutionPolicy Bypass -File tools\build-dist.ps1 -Version 5.1
+powershell -ExecutionPolicy Bypass -File tools\build-dist.ps1 -Version 5.1 -StaticOnly
 ```
 
 ---

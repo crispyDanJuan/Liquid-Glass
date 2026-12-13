@@ -344,16 +344,26 @@ namespace LiquidGlassAddin
               screentip=""把玻璃和文字一起往上挪一层""/>
       <button id=""LGZDown"" label=""下移一层"" imageMso=""ObjectSendBackward"" onAction=""OnZDown""
               screentip=""把玻璃和文字一起往下挪一层""/>
-    </group>
+    </group>");
+#if !STATIC_ONLY
+            sb.Append(@"
     <group id=""LGGroupAnim"" label=""动画与切换"">
       <button id=""LGRecAnim"" label=""录制动画"" size=""large"" imageMso=""AnimationCustom""
               onAction=""OnRecordAnim"" screentip=""把单页玻璃动画录成视频（支持读取 PPT 动画）""
               supertip=""支持直接读取你在 PowerPoint 动画选项卡里设好的飞入、淡入、路径、旋转等动画，也支持快速直线/曲线设置，逐帧算好折射并合成视频。""/>
+      <button id=""LGUpdAnim"" label=""更新视频"" size=""large"" imageMso=""Refresh""
+              onAction=""OnUpdateAnim"" screentip=""按最新动画窗格重渲本页动画视频""
+              supertip=""在动画窗格调整了顺序、删改了动画或改了玻璃参数后，点这里直接重新渲染并自动删掉无用的旧视频。""/>
       <button id=""LGRecTrans"" label=""页面切换"" size=""large"" imageMso=""AnimationTransitionGallery""
               onAction=""OnRecordTransition"" screentip=""处理跨页「平滑」或其他页面切换时的液态玻璃效果""
               supertip=""解决平滑切换时玻璃重影与穿帮问题，并支持底图同步做平滑、推进、擦除等任意原生切换；可选放本页开场或自动过渡页，删掉即自动还原。""/>
+      <button id=""LGDelAnim"" label=""删除视频"" imageMso=""Delete""
+              onAction=""OnDeleteAnim"" screentip=""删除本页全部动画视频并恢复原玻璃""
+              supertip=""一键删掉本页所有已录制的动画视频与接棒图，同时恢复原液态玻璃显示，方便你继续调整玻璃位置或动画。""/>
       <button id=""LGAnimHelp"" label=""说明"" imageMso=""Help"" onAction=""OnAnimHelp""/>
-    </group>
+    </group>");
+#endif
+            sb.Append(@"
     <group id=""LGGroupHelp"" label=""帮助"">
       <button id=""LGHelp"" label=""使用说明"" imageMso=""Help"" onAction=""OnHelp""/>
       <button id=""LGFolder"" label=""打开目录"" imageMso=""Folder"" onAction=""OnOpenFolder""/>
@@ -659,7 +669,7 @@ namespace LiquidGlassAddin
             {
                 dynamic sel = _app.ActiveWindow.Selection;
                 int type = (int)sel.Type;
-                if (type != 2 && type != 3) return;
+                if (type != 2) return;
                 var ids = new HashSet<int>();
                 dynamic rng = sel.ShapeRange;
                 bool anyGlass = false;
@@ -868,14 +878,22 @@ namespace LiquidGlassAddin
                     if (Math.Abs(nl - (l - p.L)) < 1.5 && Math.Abs(nt - (t - p.T)) < 1.5)
                     {
                         var inf = ReadInfo(p.Pic);
-                        if (inf != null)
+                        double nr = inf != null ? inf.RadiusPt : -1;
+                        int nsc = inf != null ? inf.ShapeCode : 0;
+                        bool hasGeom = TryGeometry(p.Target, w, h, out nr, out nsc);
+                        bool changed = inf == null
+                            || Moved(l, t, w, h, inf.Left, inf.Top, inf.Width, inf.Height)
+                            || (hasGeom && (Math.Abs(nr - inf.RadiusPt) > 0.5 || nsc != inf.ShapeCode));
+                        if (changed)
                         {
-                            inf.Left = l; inf.Top = t; inf.Width = w; inf.Height = h;
-                            double nr; int nsc;
-                            if (TryGeometry(p.Target, w, h, out nr, out nsc)) { inf.RadiusPt = nr; inf.ShapeCode = nsc; }
-                            WriteInfo(p.Pic, inf);
+                            if (inf != null)
+                            {
+                                inf.Left = l; inf.Top = t; inf.Width = w; inf.Height = h;
+                                if (hasGeom) { inf.RadiusPt = nr; inf.ShapeCode = nsc; }
+                                WriteInfo(p.Pic, inf);
+                            }
+                            if (slide != null) MarkDirty(slide, p.Pic);
                         }
-                        if (slide != null) MarkDirty(slide, p.Pic);
                     }
                     else Log("end drag: 图片没能挪到位，留给下一拍跟随");
                 }
@@ -1232,11 +1250,19 @@ namespace LiquidGlassAddin
                     }
                 }
 
+                bool editingText = IsTextEditing();
+
                 // 图层结构变了（使用 isAnyGlassAt 确保与 CountBelow 口径一致，杜绝隐藏玻璃触发死循环）
-                CheckBackdropStack(slide, shapes, n, isAnyGlassAt, idAt, glassInfoAt, mouseDown);
+                // 正在鼠标按下（拖动预览临时改填充）或正在打字编辑时，不触发背景签名检查与重截，避免误判与打断选区
+                if (!editingText)
+                    CheckBackdropStack(slide, shapes, n, isAnyGlassAt, idAt, glassInfoAt, mouseDown);
 
                 // 背景有没有被挪过（挪背景图、挪装饰形状）——每 4 拍查一次，变了就排队重截
-                if (++_sigTick >= 4) { _sigTick = 0; CheckBackdropSig(slide, n, isGlassAt, idAt, glassInfoAt); }
+                if (!mouseDown && !editingText && _fastPairs.Count == 0 && ++_sigTick >= 4)
+                {
+                    _sigTick = 0;
+                    CheckBackdropSig(slide, n, isGlassAt, idAt, glassInfoAt);
+                }
 
                 double slideW = 0, slideH = 0;
                 try
@@ -1247,8 +1273,10 @@ namespace LiquidGlassAddin
                 }
                 catch { return; }
 
+#if !STATIC_ONLY
                 // 若用户删除了页面切换视频或过渡页，自动还原该页原本的平滑/切换设置与动画延迟
                 if (!mouseDown) CheckDeletedTransitionArtifacts(slide);
+#endif
 
                 // 复制粘贴检测：用户点选液态玻璃时实际点中的是上层透明形状，Ctrl+C/V 会只复制该形状。
                 // 通过比对 LG_OwnerKey (SlideID:ShapeID) 精准识别复制出来的副本，立刻按原玻璃参数为其补全液态玻璃！
@@ -1265,7 +1293,7 @@ namespace LiquidGlassAddin
 
                 // 自动重渲染：位移停止 600ms 后，用缓存的背景在后台线程重渲染，回主线程贴图
 
-                if (!mouseDown)
+                if (!mouseDown && !editingText)
                 {
                     if (_autoDone != null) ApplyAuto(slide, slideW, slideH);
                     if (!_autoBusy && _dirty.Count > 0 && OldestDirtyMs() > 600) StartAuto(slide, slideW, slideH);
@@ -1273,7 +1301,7 @@ namespace LiquidGlassAddin
 
                 // 复制粘贴修好配对之后，重新截一次背景、按原参数重做玻璃：
                 // 复制出来的图片里烤的是"原来那块底"，不重做的话底永远不变
-                if (!mouseDown && _repairRebuild.Count > 0)
+                if (!mouseDown && !editingText && _repairRebuild.Count > 0)
                 {
                     var list = new List<dynamic>();
                     foreach (int id in _repairRebuild)
@@ -1832,6 +1860,8 @@ namespace LiquidGlassAddin
 
             int curSlideId = 0;
             try { curSlideId = (int)slide.SlideID; } catch { }
+            var origSel = CaptureSelectedShapeIds();
+            var replacedMap = new Dictionary<int, int>();
 
             foreach (var j in jobs)
             {
@@ -1870,7 +1900,6 @@ namespace LiquidGlassAddin
                     continue;
                 }
 
-                bool wasSelected = IsShapeSelected(j.OldGlassId);
                 int oldZ = ZOf(old);
                 string oldPng = null, oldOriginId = null;
                 try { var oi = ReadInfo(old); if (oi != null) oldPng = oi.Png; } catch { }
@@ -1915,7 +1944,7 @@ namespace LiquidGlassAddin
                     if (!string.IsNullOrEmpty(oldOriginId)) { try { pic.Tags.Add("LG_OriginId", oldOriginId); } catch { } }
                     keptNewPng = true;
 
-                    if (wasSelected) { try { pic.Select(); } catch { } }
+                    try { int newPid = (int)pic.Id; if (newPid != 0) replacedMap[j.OldGlassId] = newPid; } catch { }
                     CleanupOldWorkFile(oldPng);
                 }
                 catch (Exception ex) { Log("auto apply " + ex.Message); }
@@ -1924,6 +1953,8 @@ namespace LiquidGlassAddin
                     if (!keptNewPng) { try { File.Delete(j.PngPath); } catch { } }
                 }
             }
+
+            RestoreSelectionMapped(slide, origSel, replacedMap);
         }
 
         private static void CleanupOldWorkFile(string path)
@@ -1935,6 +1966,76 @@ namespace LiquidGlassAddin
                     File.Delete(path);
             }
             catch { }
+        }
+
+        private static bool IsTextEditing()
+        {
+            try { return _app != null && (int)_app.ActiveWindow.Selection.Type == 3; }
+            catch { return false; }
+        }
+
+        private static List<int> CaptureSelectedShapeIds()
+        {
+            var ids = new List<int>();
+            try
+            {
+                if (_app == null) return ids;
+                dynamic sel = _app.ActiveWindow.Selection;
+                if ((int)sel.Type != 2) return ids;
+                dynamic rng = sel.ShapeRange;
+                for (int i = 1; i <= (int)rng.Count; i++)
+                {
+                    try
+                    {
+                        int id = (int)rng[i].Id;
+                        if (id != 0 && !ids.Contains(id)) ids.Add(id);
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            return ids;
+        }
+
+        private static void RestoreSelectionMapped(dynamic slide, List<int> origIds, Dictionary<int, int> replacedMap)
+        {
+            if (slide == null || origIds == null || origIds.Count == 0) return;
+            try
+            {
+                var want = new List<int>(origIds.Count);
+                foreach (int id in origIds)
+                {
+                    int mapped = (replacedMap != null && replacedMap.TryGetValue(id, out mapped)) ? mapped : id;
+                    if (mapped != 0 && !want.Contains(mapped)) want.Add(mapped);
+                }
+                if (want.Count == 0) return;
+
+                var cur = CaptureSelectedShapeIds();
+                if (cur.Count == want.Count)
+                {
+                    bool same = true;
+                    for (int i = 0; i < cur.Count; i++)
+                    {
+                        if (!want.Contains(cur[i])) { same = false; break; }
+                    }
+                    if (same) return;
+                }
+
+                var idx = new List<int>();
+                dynamic shapes = slide.Shapes;
+                int count = (int)shapes.Count;
+                for (int i = 1; i <= count; i++)
+                {
+                    try
+                    {
+                        int sid = (int)shapes[i].Id;
+                        if (want.Contains(sid)) idx.Add(i);
+                    }
+                    catch { }
+                }
+                if (idx.Count > 0) slide.Shapes.Range(idx.ToArray()).Select();
+            }
+            catch (Exception ex) { Log("restore selection: " + ex.Message); }
         }
 
         /// <summary>某个 id 的形状此刻是不是在选区里。</summary>
@@ -2142,6 +2243,19 @@ namespace LiquidGlassAddin
 
         public void OnHelp(object control)
         {
+#if STATIC_ONLY
+            MessageBox.Show(
+                "1. 做一块玻璃：选中任意形状（矩形、圆角矩形、圆形、文本框都行），点「应用玻璃」。\r\n" +
+                "   文字会保留在玻璃上面，照常可以双击修改。\r\n\r\n" +
+                "2. 拖动与复制：直接拖动玻璃就能看移动预览，松手后会自动按新背景重新算好；\r\n" +
+                "   直接按 Ctrl+C / Ctrl+V 复制玻璃（同页或跨页），也会自动贴出新的一块液态玻璃。\r\n\r\n" +
+                "3. 换样式和细调：点「样式预设」可一键切换 9 种常用玻璃；\r\n" +
+                "   点「参数面板」会从右侧滑出设置栏，拉动滑块或点进数字框直接打字，效果立刻生效。\r\n" +
+                "   双击参数名字可以恢复默认数值。\r\n\r\n" +
+                "4. 还原：点「移除玻璃」会把玻璃删掉，恢复成原来的普通形状。\r\n\r\n" +
+                "说明：当前为纯静态精简版，全部画面都在本机直接算出来，不用联网，也不需要安装额外软件。",
+                "液态玻璃 · 使用说明");
+#else
             MessageBox.Show(
                 "1. 做一块玻璃：选中任意形状（矩形、圆角矩形、圆形、文本框都行），点「应用玻璃」。\r\n" +
                 "   文字会保留在玻璃上面，照常可以双击修改。\r\n\r\n" +
@@ -2156,6 +2270,7 @@ namespace LiquidGlassAddin
                 "5. 还原：点「移除玻璃」会把玻璃删掉，恢复成原来的普通形状。\r\n\r\n" +
                 "说明：全部画面都在本机直接算出来，不用联网，也不需要安装额外软件。",
                 "液态玻璃 · 使用说明");
+#endif
         }
 
         public void OnOpenFolder(object control)
@@ -3333,6 +3448,8 @@ namespace LiquidGlassAddin
 
             int curSlideId = 0;
             try { curSlideId = (int)slide.SlideID; } catch { }
+            var origSel = CaptureSelectedShapeIds();
+            var replacedMap = new Dictionary<int, int>();
 
             int n = 0;
             foreach (var j in jobs)
@@ -3351,7 +3468,6 @@ namespace LiquidGlassAddin
                 bool keptPng = false;
                 try
                 {
-                    bool wasSelected = IsShapeSelected(j.GlassId);
                     int oldZ = 1;
                     try { oldZ = (int)g.ZOrderPosition; } catch { }
                     bool wasHiddenAnim = false;
@@ -3434,8 +3550,8 @@ namespace LiquidGlassAddin
 
                     SetZ(pic, oldZ);
 
+                    try { int newPid = (int)pic.Id; if (newPid != 0 && !wasHiddenAnim) replacedMap[j.GlassId] = newPid; } catch { }
                     try { g.Delete(); } catch { }
-                    if (wasSelected && !wasHiddenAnim) { try { pic.Select(); } catch { } }
                     CleanupOldWorkFile(oldPng);
                     n++;
                 }
@@ -3445,6 +3561,7 @@ namespace LiquidGlassAddin
                     if (!keptPng) { try { File.Delete(j.Png); } catch { } }
                 }
             }
+            RestoreSelectionMapped(slide, origSel, replacedMap);
             string msg = n > 0 ? ("已更新 " + n + " 块玻璃") : null;
             if (msg != null)
             {
@@ -3664,6 +3781,7 @@ namespace LiquidGlassAddin
 
         /// <summary>bgOverride 非空时用缓存的背景图；oldsToDelete 非空时仅在新图验明有效后才删除对应旧玻璃。</summary>
         private static readonly List<int> _builtIds = new List<int>();
+        private static readonly Dictionary<int, int> _lastReplacedIds = new Dictionary<int, int>();
         private static int _captureBelowN;
         private static int _captureKeptGlass;
 
@@ -3671,6 +3789,7 @@ namespace LiquidGlassAddin
                                        Dictionary<int, object> carryFill, string bgOverride, List<dynamic> oldsToDelete)
         {
             _builtIds.Clear();
+            _lastReplacedIds.Clear();
             var placed = new List<Placed>();
             var builtPics = new List<dynamic>();
             int pxW, pxH;
@@ -3849,10 +3968,10 @@ namespace LiquidGlassAddin
 
                 // 新图插入成功后，才安全删除对应旧玻璃并清理旧临时文件
                 int origIdx = pieceCardIdx[i];
+                int oldGId = 0;
                 if (oldsToDelete != null && origIdx < oldsToDelete.Count && oldsToDelete[origIdx] != null)
                 {
                     dynamic oldG = oldsToDelete[origIdx];
-                    int oldGId = 0;
                     try { oldGId = (int)oldG.Id; } catch { }
                     if (oldGId == 0 || oldGId != cardTid)
                     {
@@ -3865,7 +3984,10 @@ namespace LiquidGlassAddin
 
                 pic.Name = "LiquidGlass";
                 builtPics.Add(pic);
-                try { _builtIds.Add((int)pic.Id); } catch { }
+                int newPicId = 0;
+                try { newPicId = (int)pic.Id; if (newPicId != 0) _builtIds.Add(newPicId); } catch { }
+                if (oldGId != 0 && newPicId != 0 && oldGId != cardTid)
+                    _lastReplacedIds[oldGId] = newPicId;
                 if (cardTid != 0)
                 {
                     placed.Add(new Placed { Pic = pic, Target = c.Shape, Cut = c.ZCut > 0 ? c.ZCut : ZOf(c.Shape) });
@@ -3973,7 +4095,7 @@ namespace LiquidGlassAddin
                 for (int i = 1; i <= z; i++)
                 {
                     dynamic s = shapes[i];
-                    if (IsGlass(s)) continue;
+                    if (IsGlass(s) || IsAnimArtifact(s)) continue;
                     int id = 0; try { id = (int)s.Id; } catch { }
                     if (ownTargetId != 0 && id == ownTargetId) continue;
                     int fv = 0, ft = 0, fc = 0;
@@ -4011,7 +4133,7 @@ namespace LiquidGlassAddin
                 for (int i = 1; i <= z; i++)
                 {
                     dynamic s = shapes[i];
-                    if (IsGlass(s)) continue;
+                    if (IsGlass(s) || IsAnimArtifact(s)) continue;
                     int id = 0; try { id = (int)s.Id; } catch { }
                     if (ownTargetId != 0 && id == ownTargetId) continue;
                     c++;
@@ -4242,7 +4364,6 @@ namespace LiquidGlassAddin
 
             var cards = new List<Card>();
             var olds = new List<dynamic>();
-            var wasSelected = new List<bool>();
             var carry = new Dictionary<int, object>();
 
             foreach (var g in glasses)
@@ -4281,21 +4402,20 @@ namespace LiquidGlassAddin
                     ZCut = Math.Max(1, ZOf(g))
                 });
                 olds.Add(g);
-                bool sel = false;
-                try { sel = IsShapeSelected((int)g.Id); } catch { }
-                wasSelected.Add(sel);
                 if (info.Fill != null && !carry.ContainsKey(info.TargetId))
                     carry[info.TargetId] = info.Fill;
             }
 
             if (cards.Count == 0) return;
 
+            var origSelIds = CaptureSelectedShapeIds();
+            var replacedMap = new Dictionary<int, int>();
+
             bool prevBusy = Busy;
             Busy = true;
             Cursor prev = Cursor.Current;
             Cursor.Current = Cursors.WaitCursor;
             var built = new List<int>();
-            var builtToSelect = new List<int>();
             try
             {
                 if (Overlaps(cards))
@@ -4307,22 +4427,14 @@ namespace LiquidGlassAddin
                     {
                         BuildGlass(slide, new List<Card> { cards[i] }, sw, sh, true, carry, null, new List<dynamic> { olds[i] });
                         built.AddRange(_builtIds);
-                        if (selectAllBuilt || wasSelected[i]) builtToSelect.AddRange(_builtIds);
+                        foreach (var kv in _lastReplacedIds) replacedMap[kv.Key] = kv.Value;
                     }
                 }
                 else
                 {
                     BuildGlass(slide, cards, sw, sh, true, carry, null, olds);
                     built.AddRange(_builtIds);
-                    if (selectAllBuilt)
-                    {
-                        builtToSelect.AddRange(_builtIds);
-                    }
-                    else
-                    {
-                        for (int i = 0; i < _builtIds.Count && i < wasSelected.Count; i++)
-                            if (wasSelected[i]) builtToSelect.Add(_builtIds[i]);
-                    }
+                    foreach (var kv in _lastReplacedIds) replacedMap[kv.Key] = kv.Value;
                 }
             }
             finally
@@ -4331,11 +4443,18 @@ namespace LiquidGlassAddin
                 Busy = prevBusy;
             }
 
-            _builtIds.Clear();
-            _builtIds.AddRange(builtToSelect);
-            if (_builtIds.Count > 0) SelectBuilt(slide);
-            _builtIds.Clear();
-            _builtIds.AddRange(built);
+            if (selectAllBuilt)
+            {
+                _builtIds.Clear();
+                _builtIds.AddRange(built);
+                if (_builtIds.Count > 0) SelectBuilt(slide);
+            }
+            else
+            {
+                RestoreSelectionMapped(slide, origSelIds, replacedMap);
+                _builtIds.Clear();
+                _builtIds.AddRange(built);
+            }
             NotifyPaneReload();
         }
 
@@ -4384,6 +4503,7 @@ namespace LiquidGlassAddin
                 Msg("没选中玻璃。先点一下玻璃（或它下面的形状），再点「移除玻璃」。");
                 return;
             }
+#if !STATIC_ONLY
             // 联动清理关联动画视频与透明接棒图，杜绝孤儿视频残留
             try
             {
@@ -4401,6 +4521,7 @@ namespace LiquidGlassAddin
                 }
             }
             catch { }
+#endif
             foreach (var g in glasses)
             {
                 var info = ReadInfo(g);

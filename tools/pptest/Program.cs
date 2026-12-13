@@ -76,6 +76,8 @@ namespace pptest
                 if (Array.IndexOf(args, "bgmove") >= 0) return BgMoveTest(app);
                 if (Array.IndexOf(args, "trans") >= 0) return TransTest(app);
                 if (Array.IndexOf(args, "anim") >= 0) return AnimTest(app);
+                if (Array.IndexOf(args, "multianim") >= 0) return MultiAnimTest(app);
+                if (Array.IndexOf(args, "clickloss") >= 0) return ClickLossTest(app);
                 if (Array.IndexOf(args, "animui") >= 0) return AnimUi();
                 if (Array.IndexOf(args, "matcheck") >= 0) return MatCheck(app);
                 if (Array.IndexOf(args, "flow2") >= 0) return Flow2(app);
@@ -1174,6 +1176,370 @@ namespace pptest
             Say("   形状总数=" + (int)slide.Shapes.Count);
             bool hiddenOk = g2 == null || (int)g2.Visible == 0;
             return (videos == 1 && hiddenOk) ? 0 : 3;
+        }
+
+        private static int MultiAnimTest(dynamic app)
+        {
+            var c = new LiquidGlassAddin.Connect();
+            dynamic pres = NewPres(app);
+            pres.PageSetup.SlideWidth = 960; pres.PageSetup.SlideHeight = 540;
+            int fails = 0;
+
+            // ===== 场景 1：单块玻璃 3 次点击（Target 上挂：进入 -> 动作路径 -> 退出） =====
+            Say("== 场景 1：单块玻璃 Target 上 3 次点击（进入 -> 移动 -> 退出） ==");
+            dynamic s1 = pres.Slides.Add(1, 12);
+            app.ActiveWindow.View.GotoSlide(1);
+            s1.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540).Name = "BG1";
+            dynamic card1 = s1.Shapes.AddShape(5, 160, 160, 260, 160);
+            card1.Name = "Card1";
+            card1.Fill.ForeColor.RGB = 0x1B2B6B; card1.Line.Visible = 0;
+            card1.TextFrame.TextRange.Text = "Glass 1";
+            card1.TextFrame.TextRange.Font.Size = 24;
+            card1.TextFrame.TextRange.Font.Color.RGB = 0xFFFFFF;
+            card1.Select();
+            c.InsertWithApp(app);
+            PumpIdle(1400);
+
+            dynamic seq1 = s1.TimeLine.MainSequence;
+            dynamic e1a = seq1.AddEffect(card1, 10, 0, 1); e1a.Timing.Duration = 0.5f; // Click 1: Fade In
+            dynamic e1b = seq1.AddEffect(card1, 149, 0, 1); e1b.Timing.Duration = 0.8f; // Click 2: Path Right
+            dynamic e1c = seq1.AddEffect(card1, 10, 0, 1); e1c.Exit = -1; e1c.Timing.Duration = 0.5f; // Click 3: Fade Out
+            Say("   录制前: " + SeqDump(s1));
+
+            card1.Select();
+            string r1 = c.RecordPptAnimWithApp(app, 20, true, false);
+            Say("   录制结果: " + r1);
+            Say("   录制后: " + SeqDump(s1));
+
+            // ===== 场景 2：单块玻璃 GlassShape 上 3 次点击（进入 -> 放大 -> 退出，keepOriginal=true） =====
+            Say("== 场景 2：单块玻璃 GlassShape 上 3 次点击（进入 -> 强调 -> 退出） ==");
+            dynamic s2 = pres.Slides.Add(2, 12);
+            app.ActiveWindow.View.GotoSlide(2);
+            s2.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540).Name = "BG2";
+            dynamic card2 = s2.Shapes.AddShape(5, 160, 160, 260, 160);
+            card2.Name = "Card2";
+            card2.Fill.ForeColor.RGB = 0x1B2B6B; card2.Line.Visible = 0;
+            card2.Select();
+            c.InsertWithApp(app);
+            PumpIdle(1400);
+
+            dynamic g2 = FindGlass(s2);
+            dynamic seq2 = s2.TimeLine.MainSequence;
+            dynamic e2a = seq2.AddEffect(g2, 10, 0, 1); e2a.Timing.Duration = 0.5f; // Click 1: Fade In on Glass
+            dynamic e2b = seq2.AddEffect(g2, 75, 0, 1); e2b.Timing.Duration = 0.6f; // Click 2: Pulse on Glass
+            dynamic e2c = seq2.AddEffect(g2, 10, 0, 1); e2c.Exit = -1; e2c.Timing.Duration = 0.5f; // Click 3: Fade Out on Glass
+            Say("   录制前: " + SeqDump(s2));
+
+            g2.Select();
+            string r2 = c.RecordPptAnimWithApp(app, 20, true, false);
+            Say("   录制结果: " + r2);
+            Say("   录制后: " + SeqDump(s2));
+
+            // 场景 2 再次更新视频（重录）：视频已被 ApplyPlan 自动选中，直接重录模拟「更新视频」
+            Say("== 场景 2b：GlassShape 上重录一次（模拟点击「更新视频」） ==");
+            app.ActiveWindow.View.GotoSlide(2);
+            string r2b = c.RecordPptAnimWithApp(app, 20, true, false);
+            Say("   重录结果: " + r2b);
+            Say("   重录后: " + SeqDump(s2));
+
+            // ===== 场景 3：两块玻璃（TargetShape）+ 普通文字交错 4 次点击（scopeAll=true） =====
+            Say("== 场景 3：两块玻璃(Target) + 普通文字交错 4 次点击（scopeAll=true） ==");
+            dynamic s3 = pres.Slides.Add(3, 12);
+            app.ActiveWindow.View.GotoSlide(3);
+            s3.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540).Name = "BG3";
+
+            dynamic cardA = s3.Shapes.AddShape(5, 80, 140, 220, 140);
+            cardA.Name = "CardA"; cardA.Fill.ForeColor.RGB = 0x1B2B6B; cardA.Line.Visible = 0;
+            cardA.TextFrame.TextRange.Text = "Glass A"; cardA.TextFrame.TextRange.Font.Size = 22; cardA.TextFrame.TextRange.Font.Color.RGB = 0xFFFFFF;
+            cardA.Select(); c.InsertWithApp(app); PumpIdle(1200);
+
+            dynamic cardB = s3.Shapes.AddShape(5, 420, 140, 220, 140);
+            cardB.Name = "CardB"; cardB.Fill.ForeColor.RGB = 0x6B2B1B; cardB.Line.Visible = 0;
+            cardB.TextFrame.TextRange.Text = "Glass B"; cardB.TextFrame.TextRange.Font.Size = 22; cardB.TextFrame.TextRange.Font.Color.RGB = 0xFFFFFF;
+            cardB.Select(); c.InsertWithApp(app); PumpIdle(1200);
+
+            dynamic note = s3.Shapes.AddTextbox(1, 80, 360, 300, 40);
+            note.Name = "PlainNote"; note.TextFrame.TextRange.Text = "Plain Text";
+
+            dynamic seq3 = s3.TimeLine.MainSequence;
+            dynamic e3a = seq3.AddEffect(cardA, 10, 0, 1); e3a.Timing.Duration = 0.5f; // Click 1: Glass A In
+            dynamic e3n = seq3.AddEffect(note, 10, 0, 1); e3n.Timing.Duration = 0.4f;  // Click 2: PlainNote In
+            dynamic e3b = seq3.AddEffect(cardB, 10, 0, 1); e3b.Timing.Duration = 0.5f; // Click 3: Glass B In
+            dynamic e3c = seq3.AddEffect(cardA, 10, 0, 1); e3c.Exit = -1; e3c.Timing.Duration = 0.5f; // Click 4: Glass A Out
+            dynamic e3d = seq3.AddEffect(cardB, 149, 0, 2); e3d.Timing.Duration = 0.6f; // Click 4 (WithPrev): Glass B Right
+            Say("   录制前: " + SeqDump(s3));
+
+            cardA.Select();
+            string r3 = c.RecordPptAnimWithApp(app, 20, true, true);
+            Say("   录制结果: " + r3);
+            Say("   录制后: " + SeqDump(s3));
+
+            // ===== 场景 4：两块玻璃（GlassShape）+ 普通文字交错 4 次点击（scopeAll=true） =====
+            Say("== 场景 4：两块玻璃(GlassShape) + 普通文字交错 4 次点击（scopeAll=true） ==");
+            dynamic s4 = pres.Slides.Add(4, 12);
+            app.ActiveWindow.View.GotoSlide(4);
+            s4.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540).Name = "BG4";
+
+            dynamic card4A = s4.Shapes.AddShape(5, 80, 140, 220, 140);
+            card4A.Name = "Card4A"; card4A.Fill.ForeColor.RGB = 0x1B2B6B; card4A.Line.Visible = 0;
+            card4A.Select(); c.InsertWithApp(app); PumpIdle(1200);
+            dynamic g4A = FindGlass(s4);
+
+            dynamic card4B = s4.Shapes.AddShape(5, 420, 140, 220, 140);
+            card4B.Name = "Card4B"; card4B.Fill.ForeColor.RGB = 0x6B2B1B; card4B.Line.Visible = 0;
+            card4B.Select(); c.InsertWithApp(app); PumpIdle(1200);
+            dynamic g4B = null;
+            for (int i = 1; i <= (int)s4.Shapes.Count; i++)
+            {
+                dynamic sh = s4.Shapes[i];
+                try { if ((string)sh.Tags["LG_Kind"] == "glass" && (int)sh.Id != (int)g4A.Id) { g4B = sh; break; } } catch { }
+            }
+
+            dynamic note4 = s4.Shapes.AddTextbox(1, 80, 360, 300, 40);
+            note4.Name = "PlainNote4"; note4.TextFrame.TextRange.Text = "Plain Text 4";
+
+            dynamic seq4 = s4.TimeLine.MainSequence;
+            dynamic e4a = seq4.AddEffect(g4A, 10, 0, 1); e4a.Timing.Duration = 0.5f;   // Click 1: Glass A In
+            dynamic e4n = seq4.AddEffect(note4, 10, 0, 1); e4n.Timing.Duration = 0.4f; // Click 2: PlainNote4 In
+            dynamic e4b = seq4.AddEffect(g4B, 10, 0, 1); e4b.Timing.Duration = 0.5f;   // Click 3: Glass B In
+            dynamic e4c = seq4.AddEffect(g4A, 10, 0, 1); e4c.Exit = -1; e4c.Timing.Duration = 0.5f; // Click 4: Glass A Out
+            dynamic e4d = seq4.AddEffect(g4B, 149, 0, 2); e4d.Timing.Duration = 0.6f;  // Click 4 (WithPrev): Glass B Right
+            Say("   录制前: " + SeqDump(s4));
+
+            g4A.Select();
+            string r4 = c.RecordPptAnimWithApp(app, 20, true, true);
+            Say("   录制结果: " + r4);
+            Say("   录制后: " + SeqDump(s4));
+
+            // ===== 场景 5：GlassShape 自动开场(WithPrev) + 后续单击(OnClick) =====
+            Say("== 场景 5：GlassShape 开场自动(WithPrev) + 第 1 次点击(OnClick) ==");
+            dynamic s5 = pres.Slides.Add(5, 12);
+            app.ActiveWindow.View.GotoSlide(5);
+            s5.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540).Name = "BG5";
+            dynamic card5 = s5.Shapes.AddShape(5, 160, 160, 260, 160);
+            card5.Name = "Card5"; card5.Fill.ForeColor.RGB = 0x1B2B6B; card5.Line.Visible = 0;
+            card5.Select(); c.InsertWithApp(app); PumpIdle(1200);
+            dynamic g5 = FindGlass(s5);
+
+            dynamic seq5 = s5.TimeLine.MainSequence;
+            dynamic e5a = seq5.AddEffect(g5, 10, 0, 2); e5a.Timing.Duration = 0.5f; // Click 0 (auto): Fade In
+            dynamic e5b = seq5.AddEffect(g5, 10, 0, 1); e5b.Exit = -1; e5b.Timing.Duration = 0.5f; // Click 1: Fade Out
+            Say("   录制前: " + SeqDump(s5));
+
+            g5.Select();
+            string r5 = c.RecordPptAnimWithApp(app, 20, true, false);
+            Say("   录制结果: " + r5);
+            Say("   录制后: " + SeqDump(s5));
+
+            // 校验每一页 Z 序：所有接棒图 Hold 必须严格在视频 Anim 下方（防止半透明 PNG 叠在不透明视频上导致双层重影闪一下！）
+            Say("== 接棒图 vs 视频 Z 序校验 ==");
+            for (int si = 1; si <= 5; si++)
+            {
+                dynamic sl = pres.Slides[si];
+                int maxHoldZ = 0, minVidZ = int.MaxValue;
+                for (int k = 1; k <= (int)sl.Shapes.Count; k++)
+                {
+                    dynamic sh = sl.Shapes[k];
+                    string kind = "";
+                    try { kind = Convert.ToString(sh.Tags["LG_Kind"]); } catch { }
+                    if (kind == "anim_hold" && k > maxHoldZ) maxHoldZ = k;
+                    if (kind == "anim" && k < minVidZ) minVidZ = k;
+                }
+                bool zOk = (maxHoldZ == 0) || (maxHoldZ < minVidZ);
+                Say("   Slide " + si + " maxHoldZ=" + maxHoldZ + " minVidZ=" + minVidZ + " (期望 hold < vid) " + (zOk ? "OK" : "FAIL"));
+                if (!zOk) fails++;
+            }
+
+            // 真正进入放映视图检查每一页的真实 GetClickCount()！
+            Say("== 放映视图真实点击数 GetClickCount() 校验 ==");
+            int[] expectedClicks = new int[] { 3, 3, 4, 4, 1 };
+            try
+            {
+                pres.SlideShowSettings.ShowType = 2; // ppShowTypeWindow
+                dynamic ssw = pres.SlideShowSettings.Run();
+                PumpIdle(800);
+                for (int si = 1; si <= expectedClicks.Length; si++)
+                {
+                    ssw.View.GotoSlide(si);
+                    PumpIdle(300);
+                    int cc = (int)ssw.View.GetClickCount();
+                    bool ok = cc == expectedClicks[si - 1];
+                    Say("   Slide " + si + " GetClickCount=" + cc + " (期望 " + expectedClicks[si - 1] + ") " + (ok ? "OK" : "FAIL"));
+                    if (!ok) fails++;
+                }
+                ssw.View.Exit();
+                PumpIdle(400);
+            }
+            catch (Exception ex) { Say("   SlideShow EX: " + ex.Message); fails++; }
+
+            // ===== 场景 6：直接在动画窗格调整顺序 -> 「更新视频」重渲染并清理旧视频 -> 「删除视频」恢复原玻璃 =====
+            Say("== 场景 6：动画窗格调序后「更新视频」与「删除视频」 ==");
+            app.ActiveWindow.View.GotoSlide(1);
+            dynamic sq6 = s1.TimeLine.MainSequence;
+            // 把第 3 个原动画（退出）挪到第 1 个原动画前，模拟用户在动画窗格拖动调序
+            dynamic origExit = null;
+            for (int k = 1; k <= (int)sq6.Count; k++)
+            {
+                dynamic ef = sq6.Item(k);
+                string nm = ""; try { nm = Convert.ToString(ef.Shape.Name); } catch { }
+                int exv = 0; try { exv = (int)ef.Exit; } catch { }
+                if (nm == "Card1" && exv == -1) { origExit = ef; break; }
+            }
+            if (origExit != null) origExit.MoveTo(1);
+            string u6 = c.UpdateSlideAnimWithApp(app);
+            Say("   更新视频结果: " + u6);
+            if (!u6.StartsWith("OK")) fails++;
+
+            string d6 = c.DeleteSlideAnimWithApp(app);
+            int leftArts = 0, visGlasses = 0;
+            for (int k = 1; k <= (int)s1.Shapes.Count; k++)
+            {
+                dynamic sh = s1.Shapes[k];
+                string kind = "";
+                try { kind = Convert.ToString(sh.Tags["LG_Kind"]); } catch { }
+                if (kind == "anim" || kind == "anim_hold") leftArts++;
+                if (kind == "glass" && (int)sh.Visible != 0) visGlasses++;
+            }
+            Say("   删除视频结果: " + d6 + " 残留视频/接棒图=" + leftArts + " 恢复可见玻璃=" + visGlasses);
+            if (!d6.StartsWith("OK") || leftArts != 0 || visGlasses < 1) fails++;
+
+            Say(fails == 0 ? "MULTIANIM PASS" : ("MULTIANIM FAIL x" + fails));
+            return fails == 0 ? 0 : 6;
+        }
+
+        private static string SelectionSummary(dynamic app)
+        {
+            try
+            {
+                dynamic sel = app.ActiveWindow.Selection;
+                int t = (int)sel.Type;
+                if (t != 2 && t != 3) return "type=" + t;
+                dynamic rng = sel.ShapeRange;
+                var parts = new System.Collections.Generic.List<string>();
+                for (int i = 1; i <= (int)rng.Count; i++)
+                {
+                    dynamic s = rng[i];
+                    parts.Add((int)s.Id + "(" + Convert.ToString(s.Name) + ")");
+                }
+                return "type=" + t + " [" + string.Join(",", parts.ToArray()) + "]";
+            }
+            catch (Exception ex) { return "EX:" + ex.Message; }
+        }
+
+        private static int ClickLossTest(dynamic app)
+        {
+            int fails = 0;
+            dynamic pres = NewPres(app);
+            pres.PageSetup.SlideWidth = 960; pres.PageSetup.SlideHeight = 540;
+            dynamic slide = pres.Slides.Add(1, 12);
+            slide.Shapes.AddPicture(Path.Combine(_root, @"studio\assets\bg-photo.jpg"), 0, -1, 0, 0, 960, 540).Name = "BG";
+
+            try { app.ActiveWindow.ViewType = 1; } catch { }
+            try { app.ActiveWindow.WindowState = 1; } catch { }
+            try { app.ActiveWindow.Activate(); } catch { }
+            IntPtr hPpt = IntPtr.Zero;
+            foreach (var p in Process.GetProcessesByName("POWERPNT"))
+                if (p.MainWindowHandle != IntPtr.Zero) { hPpt = p.MainWindowHandle; break; }
+            if (hPpt != IntPtr.Zero) SetForegroundWindow(hPpt);
+            PumpIdle(600);
+
+            var c = new LiquidGlassAddin.Connect();
+
+            dynamic a = slide.Shapes.AddShape(5, 160, 120, 300, 180);
+            a.Name = "CardA"; a.Fill.ForeColor.RGB = 0x1B2B6B; a.Line.Visible = 0;
+            a.TextFrame.TextRange.Text = "CARD A";
+            a.Select();
+            c.InsertWithApp(app);
+            PumpIdle(1500);
+
+            int ga0 = GlassIdAt(slide, 1);
+            // 1) 单玻璃点选 CardA（用 StartFast/StopFast 零位移精准模拟"点击已选中玻璃触发鼠标按放预览"）
+            a.Select();
+            PumpIdle(100);
+            Say("1) 单玻璃零位移点击 CardA: glassA=" + ga0 + " cardA=" + (int)a.Id + " sel=" + SelectionSummary(app));
+            c.StartFastWithApp(app);
+            Thread.Sleep(90);
+            c.StopFastWithApp(app);
+            PumpIdle(2200);
+            int ga1 = GlassIdAt(slide, 1);
+            string sel1After = SelectionSummary(app);
+            Say("   等 2.2 秒后: glassA=" + ga1 + " (是否误触发重渲染=" + (ga1 != ga0) + ") sel=" + sel1After);
+            if (ga1 != ga0 || !sel1After.Contains(Convert.ToString((int)a.Id) + "(")) fails++;
+
+            // 1b) 单玻璃真拖动 (+40pt) 触发 ApplyAuto，CardA 仍需保持选中
+            a.Select();
+            PumpIdle(100);
+            Say("1b) 单玻璃真拖动 CardA (+40pt) 等待 ApplyAuto:");
+            c.StartFastWithApp(app);
+            a.Left = (float)((double)a.Left + 40);
+            Thread.Sleep(60);
+            c.StopFastWithApp(app);
+            PumpIdle(2200);
+            int ga1b = GlassIdAt(slide, 1);
+            string sel1bAfter = SelectionSummary(app);
+            Say("   ApplyAuto 后: glassA " + ga1 + "->" + ga1b + " sel=" + sel1bAfter);
+            if (ga1b == ga1 || !sel1bAfter.Contains(Convert.ToString((int)a.Id) + "(")) fails++;
+
+            // 2) 加入第二块重叠玻璃 CardB 后，再零位移点击 CardA（不拖动）
+            dynamic b = slide.Shapes.AddShape(5, 360, 180, 300, 180);
+            b.Name = "CardB"; b.Fill.ForeColor.RGB = 0x6B1B2B; b.Line.Visible = 0;
+            b.TextFrame.TextRange.Text = "CARD B";
+            b.Select();
+            c.InsertWithApp(app);
+            PumpIdle(1500);
+
+            int gaBefore2 = GlassIdAt(slide, 1);
+            int gbBefore2 = GlassIdAt(slide, 2);
+            a.Select();
+            PumpIdle(100);
+            Say("2) 双玻璃零位移点击 CardA: glassA=" + gaBefore2 + " glassB=" + gbBefore2 + " sel=" + SelectionSummary(app));
+            c.StartFastWithApp(app);
+            Thread.Sleep(90);
+            c.StopFastWithApp(app);
+            PumpIdle(2500);
+            int gaAfter2 = GlassIdAt(slide, 1);
+            int gbAfter2 = GlassIdAt(slide, 2);
+            string sel2After = SelectionSummary(app);
+            Say("   等 2.5 秒后: glassA=" + gaAfter2 + " glassB=" + gbAfter2 + " (是否误触发重渲染=" + (gaAfter2 != gaBefore2 || gbAfter2 != gbBefore2) + ") sel=" + sel2After);
+            if (gaAfter2 != gaBefore2 || gbAfter2 != gbBefore2 || !sel2After.Contains(Convert.ToString((int)a.Id) + "(")) fails++;
+
+            // 3) 真拖动 CardA (+60pt) 并松手等待重叠 Rebuild，CardA 必须保持选中（绝不能丢选区）
+            a.Select();
+            PumpIdle(150);
+            Say("3) 双玻璃真拖动 CardA (+60pt) 并松手等待重建:");
+            c.StartFastWithApp(app);
+            a.Left = (float)((double)a.Left + 60);
+            Thread.Sleep(60);
+            c.StopFastWithApp(app);
+            PumpIdle(2500);
+            string sel3After = SelectionSummary(app);
+            Say("   真拖动+重渲染后: sel=" + sel3After);
+            if (!sel3After.Contains(Convert.ToString((int)a.Id) + "(")) fails++;
+
+            // 4) 如果用户选中上层玻璃本身，下层变化触发上层 Rebuild 后，新上层玻璃也必须保持选中！
+            int gbNow = GlassIdAt(slide, 2);
+            SelectById(slide, gbNow);
+            PumpIdle(200);
+            Say("4) 选中上层玻璃本体后触发重建:");
+            a.Left = (float)((double)a.Left - 20);
+            PumpIdle(2500);
+            int gbNew = GlassIdAt(slide, 2);
+            string sel4After = SelectionSummary(app);
+            Say("   上层玻璃重建 " + gbNow + "->" + gbNew + " 后: sel=" + sel4After);
+            if (!sel4After.Contains(gbNew.ToString() + "(")) fails++;
+
+            // 5) 多选 [CardA, CardB] 后下层触发重建，两个目标都必须保持选中！
+            slide.Shapes.Range(new object[] { IndexOf(slide, (int)a.Id), IndexOf(slide, (int)b.Id) }).Select();
+            PumpIdle(200);
+            Say("5) 多选 [CardA, CardB] 后触发重建:");
+            a.Left = (float)((double)a.Left - 20);
+            PumpIdle(2500);
+            string sel5After = SelectionSummary(app);
+            Say("   多选重建后: sel=" + sel5After);
+            if (!sel5After.Contains(Convert.ToString((int)a.Id) + "(") || !sel5After.Contains(Convert.ToString((int)b.Id) + "(")) fails++;
+
+            Say(fails == 0 ? "CLICKLOSS PASS" : ("CLICKLOSS FAIL x" + fails));
+            return fails == 0 ? 0 : 7;
         }
 
         /* ---------------- 跨页切换端到端 ---------------- */

@@ -127,6 +127,16 @@ namespace LiquidGlassAddin
             SafeRun("录制动画", RecordAnimation);
         }
 
+        public void OnUpdateAnim(object control)
+        {
+            SafeRun("更新视频", UpdateSlideAnimVideos);
+        }
+
+        public void OnDeleteAnim(object control)
+        {
+            SafeRun("删除视频", DeleteSlideAnimVideos);
+        }
+
         public void OnAnimHelp(object control)
         {
             SafeRun("动画说明", delegate
@@ -145,7 +155,7 @@ namespace LiquidGlassAddin
                     + "1. 先给下一页设好 PowerPoint「切换」（比如平滑），切到目标页后点功能区「页面切换」。\r\n"
                     + "2. 插件会自动配对两页玻璃（支持 !! 强制配对、复制同源自动配对），底图不变时极速直出，底图有平滑或其它切换时自动借用 PPT 原生底图再逐帧叠上实时折射玻璃。\r\n"
                     + "3. 可选放在本页开场播完退场（不加页数）或自动插入过渡页（编辑零遮挡），删除视频或点「还原原切换」即可无损恢复。\r\n\r\n"
-                    + "小提示：修改玻璃参数或改动 PPT 动画后，选中视频点右侧面板底部「更新视频」即可一键替换旧视频；删掉视频后原玻璃自动恢复显示。");
+                    + "小提示：在动画窗格调整了顺序或改了参数后，直接点功能区「更新视频」即可重新渲染并自动清掉无用旧视频；想临时挪动玻璃位置时，点功能区「删除视频」即可删掉本页视频并恢复原玻璃显示。");
             });
         }
 
@@ -372,6 +382,141 @@ namespace LiquidGlassAddin
             ExecuteRecordPlan(slide, primaryGlass, spec, sw, sh, silent: false);
         }
 
+        /// <summary>收集当前页全部单页动画产物（anim 视频与 anim_hold 透明接棒图，不包含跨页切换视频 trans）。</summary>
+        private static List<dynamic> FindAllSlideAnimArtifacts(dynamic slide)
+        {
+            var list = new List<dynamic>();
+            if (slide == null) return list;
+            try
+            {
+                dynamic shapes = slide.Shapes;
+                for (int i = 1; i <= (int)shapes.Count; i++)
+                {
+                    dynamic sh = shapes[i];
+                    if (IsAnimVideo(sh) || IsAnimHold(sh)) list.Add(sh);
+                }
+            }
+            catch { }
+            return list;
+        }
+
+        private static void DeleteSlideAnimVideos()
+        {
+            dynamic slide = CurrentSlide();
+            if (slide == null) { Msg("先打开一页幻灯片。"); return; }
+            int deleted, restored;
+            DeleteSlideAnimVideosCore(slide, out deleted, out restored);
+            if (deleted == 0 && restored == 0)
+            {
+                Msg("本页没有已录制的动画视频。");
+                return;
+            }
+            Log("delete slide anim videos deleted=" + deleted + " restored=" + restored);
+            Msg("已删除本页 " + deleted + " 个动画视频/接棒图" + (restored > 0 ? ("，并恢复了 " + restored + " 块原玻璃显示") : "") + "。");
+        }
+
+        private static void DeleteSlideAnimVideosCore(dynamic slide, out int deletedCount, out int restoredCount)
+        {
+            deletedCount = 0;
+            restoredCount = 0;
+            if (slide == null) return;
+
+            var arts = FindAllSlideAnimArtifacts(slide);
+            foreach (var sh in arts)
+            {
+                try
+                {
+                    string hpng = "";
+                    try { hpng = Convert.ToString(sh.Tags["LG_HoldPng"]); } catch { }
+                    sh.Delete();
+                    CleanupOldWorkFile(hpng);
+                    deletedCount++;
+                }
+                catch { }
+            }
+
+            try
+            {
+                dynamic shapes = slide.Shapes;
+                for (int i = 1; i <= (int)shapes.Count; i++)
+                {
+                    dynamic s = shapes[i];
+                    if (!IsGlass(s)) continue;
+                    string av = "", ag = "";
+                    try { av = Convert.ToString(s.Tags["LG_AnimVideoId"]); } catch { }
+                    try { ag = Convert.ToString(s.Tags["LG_AnimGroupId"]); } catch { }
+                    if (string.IsNullOrEmpty(av) && string.IsNullOrEmpty(ag)) continue;
+                    try
+                    {
+                        if ((int)s.Visible == 0 && Convert.ToString(s.Tags["LG_Preview"]) != "1")
+                        {
+                            s.Visible = -1;
+                            restoredCount++;
+                        }
+                    }
+                    catch { }
+                    try { s.Tags.Delete("LG_AnimVideoId"); } catch { }
+                    try { s.Tags.Delete("LG_AnimGroupId"); } catch { }
+                }
+            }
+            catch { }
+
+            RefreshRibbon();
+            NotifyPaneReload();
+        }
+
+        private static void UpdateSlideAnimVideos()
+        {
+            dynamic slide = CurrentSlide();
+            if (slide == null) { Msg("先打开一页幻灯片。"); return; }
+            dynamic pres = _app.ActivePresentation;
+            double sw = (double)pres.PageSetup.SlideWidth;
+            double sh = (double)pres.PageSetup.SlideHeight;
+            UpdateSlideAnimVideosCore(slide, sw, sh, silent: false);
+        }
+
+        private static string UpdateSlideAnimVideosCore(dynamic slide, double sw, double sh, bool silent)
+        {
+            var oldAll = FindAllSlideAnimArtifacts(slide);
+            if (oldAll.Count == 0)
+            {
+                if (!silent) Msg("本页还没有已录制的动画视频。\r\n请先点「录制动画」生成视频。");
+                return "NO_VIDEOS";
+            }
+
+            var allGlasses = AllGlassesIncludingAnimHidden(slide);
+            AnimSpec saved = null;
+            foreach (var g in allGlasses)
+            {
+                saved = ReadSavedAnimSpec(g, oldAll);
+                if (saved != null) break;
+            }
+            if (saved == null) saved = ReadSavedAnimSpec(null, oldAll);
+
+            var allCh = allGlasses.Count > 0 ? PptAnimReader.ReadChoreography(slide, allGlasses, sw, sh) : null;
+            if (allCh == null || !allCh.HasAnimations)
+            {
+                int del, res;
+                DeleteSlideAnimVideosCore(slide, out del, out res);
+                if (!silent)
+                    Msg("动画窗格中已无可用玻璃动画，已清理本页旧视频（" + del + " 个）" + (res > 0 ? ("并恢复 " + res + " 块原玻璃显示") : "") + "。");
+                return "CLEANED del=" + del + " res=" + res;
+            }
+
+            var spec = new AnimSpec
+            {
+                Mode = "ppt",
+                ScopeAll = true,
+                Fps = (saved != null && saved.Fps > 0) ? saved.Fps : 30,
+                KeepOriginal = (saved == null) || saved.KeepOriginal,
+                Dur = Math.Max(0.1, allCh.TotalDuration),
+                Choreography = allCh
+            };
+
+            ExecuteRecordPlanWithOldVideos(slide, allCh.Tracks[0].GlassShape, spec, sw, sh, oldAll, silent);
+            return "OK segs=" + allCh.Segments.Count + " tracks=" + allCh.Tracks.Count + " oldRemoved=" + oldAll.Count;
+        }
+
         private static void ExecuteRecordPlan(dynamic slide, dynamic primaryGlass, AnimSpec spec, double sw, double sh, bool silent)
         {
             List<dynamic> involvedGlasses;
@@ -387,6 +532,12 @@ namespace LiquidGlassAddin
             }
 
             var oldVideos = FindAnimVideosOfGlasses(slide, involvedGlasses);
+            ExecuteRecordPlanWithOldVideos(slide, primaryGlass, spec, sw, sh, oldVideos, silent);
+        }
+
+        private static void ExecuteRecordPlanWithOldVideos(dynamic slide, dynamic primaryGlass, AnimSpec spec,
+            double sw, double sh, List<dynamic> oldVideos, bool silent)
+        {
             AnimPlan plan = null;
             bool completed = false;
             try
@@ -733,7 +884,8 @@ namespace LiquidGlassAddin
                     BgCropSurface = segBgCrop,
                     Vx = vx, Vy = vy, Vw = vw, Vh = vh,
                     Cw = cw, Ch = chPx, Fps = fps, Frames = fp.Length,
-                    TailPadFrames = isPpt ? 2 : 0, // PPT 临时视频末尾补 2 帧静止终态帧，吸收解码器抖动实现 0ms 无缝接棒！
+                    // PPT 临时视频末尾补 0.25s 静止终态帧，吸收 H.264 解码冷启动抖动并防止播到流尾回卷闪出首帧
+                    TailPadFrames = isPpt ? Math.Max(6, (int)Math.Round(fps * 0.25)) : 0,
                     ActualContentDuration = (double)fp.Length / fps,
                     SourceSegment = segSources[s],
                     FrameLayers = new List<List<NativeGlassEngine.CompositeLayer>>(fp.Length),
@@ -1129,19 +1281,22 @@ namespace LiquidGlassAddin
             string glassIdsCsv = string.Join(",", gidList.ToArray());
             string specJson = Json.Write(spec.ToDict());
 
-            // 1. 插入初态透明 PNG 接棒层（开场本就静态可见的玻璃，位于视频正下方，绝不遮挡底图！）
+            // 1. 插入初态透明 PNG 接棒层（开场本就静态可见的玻璃，位于原玻璃位置即视频正下方，绝不遮挡底图！）
             var initHoldShapes = new List<dynamic>();
+            var allHoldShapes = new List<dynamic>();
             if (plan.IsPptTransient)
             {
                 foreach (var h in plan.InitialHolds)
                 {
                     if (!File.Exists(h.PngPath)) continue;
-                    dynamic hp = InsertHoldPicture(slide, h, "LiquidGlassHold_0", groupId, plan.Tracks[0].GlassId, plan.Tracks[0].TargetId, glassIdsCsv, specJson, h.ZOrder > 0 ? h.ZOrder : minZ);
-                    if (hp != null) initHoldShapes.Add(hp);
+                    int hz = (h.TrackIndex >= 0 && h.TrackIndex < plan.Tracks.Count) ? ZOf(plan.Tracks[h.TrackIndex].GlassShape) : 0;
+                    if (hz <= 0) hz = h.ZOrder > 0 ? h.ZOrder : minZ;
+                    dynamic hp = InsertHoldPicture(slide, h, "LiquidGlassHold_0", groupId, plan.Tracks[0].GlassId, plan.Tracks[0].TargetId, glassIdsCsv, specJson, hz);
+                    if (hp != null) { initHoldShapes.Add(hp); allHoldShapes.Add(hp); }
                 }
             }
 
-            // 2. 插入各段终态透明 PNG 接棒层（Z 序在视频正下方，提前 30ms 现身接棒！）
+            // 2. 插入各段终态透明 PNG 接棒层（Z 序严格在视频正下方，交接期完全被不透明视频遮住，杜绝双层叠影闪一下！）
             var segEndHoldShapes = new List<List<dynamic>>(plan.Segments.Count);
             if (plan.IsPptTransient)
             {
@@ -1151,14 +1306,31 @@ namespace LiquidGlassAddin
                     foreach (var h in plan.Segments[s].EndHolds)
                     {
                         if (!File.Exists(h.PngPath)) continue;
-                        dynamic hp = InsertHoldPicture(slide, h, "LiquidGlassHold_" + (s + 1), groupId, plan.Tracks[0].GlassId, plan.Tracks[0].TargetId, glassIdsCsv, specJson, h.ZOrder > 0 ? h.ZOrder : minZ);
-                        if (hp != null) hsList.Add(hp);
+                        int hz = (h.TrackIndex >= 0 && h.TrackIndex < plan.Tracks.Count) ? ZOf(plan.Tracks[h.TrackIndex].GlassShape) : 0;
+                        if (hz <= 0) hz = h.ZOrder > 0 ? h.ZOrder : minZ;
+                        dynamic hp = InsertHoldPicture(slide, h, "LiquidGlassHold_" + (s + 1), groupId, plan.Tracks[0].GlassId, plan.Tracks[0].TargetId, glassIdsCsv, specJson, hz);
+                        if (hp != null) { hsList.Add(hp); allHoldShapes.Add(hp); }
                     }
                     segEndHoldShapes.Add(hsList);
                 }
             }
 
-            // 3. 插入 1 段或多段临时视频（Z 序放在接棒层上方、但低于目标文字层！）
+            // 实时计算所有接棒层的最高 Z 序，确保临时视频严格落在「全部接棒层之上、原玻璃与目标文字层之下」！
+            int maxHoldZ = 0;
+            foreach (var hp in allHoldShapes)
+            {
+                int hz = ZOf(hp);
+                if (hz > maxHoldZ) maxHoldZ = hz;
+            }
+            if (maxHoldZ > 0) videoBaseZ = maxHoldZ + 1;
+            else
+            {
+                int curMaxG = 0;
+                foreach (var tr in plan.Tracks) { int gz = ZOf(tr.GlassShape); if (gz > curMaxG) curMaxG = gz; }
+                if (curMaxG > 0) videoBaseZ = curMaxG;
+            }
+
+            // 3. 插入 1 段或多段临时视频（Z 序严格高于所有接棒层、但低于目标文字层！）
             var insertedVideos = new List<dynamic>();
             int firstVideoId = 0;
             for (int s = 0; s < plan.Segments.Count; s++)
@@ -1320,16 +1492,24 @@ namespace LiquidGlassAddin
                     if (playEf == null) continue;
 
                     int anchorIdx = FindSequenceIndex(seq, srcSeg.FirstComEffect);
-                    bool anchorWillBeDeleted = !keepOriginal && srcSeg.AnchorBelongsToDeletedGlass;
-                    int firstTrig = (anchorIdx <= 0 || anchorWillBeDeleted) ? srcSeg.TriggerType : 2;
+                    // 原玻璃在录制后无论是否保留（keepOriginal=true 时会被 Visible=0 隐藏，false 时被 Delete），
+                    // PowerPoint 动画窗格与放映视图都会跳过隐藏/已删形状的动画；
+                    // 若锚点挂在原玻璃或已隐藏形状上，视频首节点必须继承原段 TriggerType（单击/同时/之后），
+                    // 否则所有多段视频都会退化为 WithPrevious 并挤在最前面一起播放。
+                    bool anchorInactive = srcSeg.AnchorBelongsToDeletedGlass || IsEffectShapeHidden(srcSeg.FirstComEffect);
+                    int firstTrig = (anchorIdx <= 0 || anchorInactive) ? srcSeg.TriggerType : 2;
                     float tStart = (float)Math.Max(0.0, srcSeg.VideoDelay);
                     float tEnd = (float)Math.Max(0.04, tStart + segPlan.ActualContentDuration);
+                    // 视频末尾含 0.25s 静止终态帧缓冲：在 tEnd+0.04s 先让位于视频正下方的透明接棒图就位（完全被不透明视频遮住），
+                    // 再在 tEnd+0.12s 退场视频（既留足解码冷启动余量，又远早于视频流尾 0.25s，绝不回卷闪首帧也绝不双层叠影！）
+                    float tHoldShow = tEnd + 0.04f;
+                    float tVidExit = tEnd + 0.12f;
 
                     // 收集本段要紧跟在锚点后面依次插入的全部现代 Effect（先建好并设对 TriggerType/Delay，再按序 MoveTo！）
                     var chain = new List<dynamic>();
 
                     // 1. 临时视频到点现身 (Appear)
-                    dynamic appearVid = seq.AddEffect(vid, 1, 0, 2);
+                    dynamic appearVid = seq.AddEffect(vid, 1, 0, firstTrig);
                     SetTriggerAndDelay(appearVid, firstTrig, tStart);
                     chain.Add(appearVid);
 
@@ -1337,28 +1517,28 @@ namespace LiquidGlassAddin
                     SetTriggerAndDelay(playEf, 2, tStart);
                     chain.Add(playEf);
 
-                    // 3. 晚 20ms 隐藏上一轮仍在场上的透明静态接棒图（视频在其上方，零闪黑交接）
+                    // 3. 晚 30ms 隐藏上一轮仍在场上的透明静态接棒图（视频在其正上方，零闪黑交接）
                     foreach (var oldHold in activeHolds)
                     {
                         dynamic hideHold = seq.AddEffect(oldHold, 1, 0, 2);
                         try { hideHold.Exit = -1; } catch { }
-                        SetTriggerAndDelay(hideHold, 2, tStart + 0.02f);
+                        SetTriggerAndDelay(hideHold, 2, tStart + 0.03f);
                         chain.Add(hideHold);
                     }
 
-                    // 4. 播完瞬间（tEnd）：若本段结束时仍有可见玻璃，在视频正下方先让终态透明 PNG 接棒图 Appear 就位
+                    // 4. 播完缓冲窗口内：若本段结束时仍有可见玻璃，在视频正下方先让终态透明 PNG 接棒图 Appear 就位
                     var nextHolds = (s < segEndHolds.Count && segEndHolds[s] != null) ? segEndHolds[s] : new List<dynamic>();
                     foreach (var newHold in nextHolds)
                     {
                         dynamic showHold = seq.AddEffect(newHold, 1, 0, 2);
-                        SetTriggerAndDelay(showHold, 2, tEnd);
+                        SetTriggerAndDelay(showHold, 2, tHoldShow);
                         chain.Add(showHold);
                     }
 
-                    // 5. 30ms 后临时视频立刻 Exit Appear 退场（大矩形不透明视频撤离页面，绝不遮挡后续底层动画！）
+                    // 5. 接棒图稳妥就位后临时视频 Exit Appear 退场（大矩形不透明视频撤离页面，绝不遮挡后续底层动画！）
                     dynamic exitVid = seq.AddEffect(vid, 1, 0, 2);
                     try { exitVid.Exit = -1; } catch { }
-                    SetTriggerAndDelay(exitVid, 2, tEnd + 0.03f);
+                    SetTriggerAndDelay(exitVid, 2, tVidExit);
                     chain.Add(exitVid);
 
                     // 若存在锚点，依次精准 MoveTo 到锚点后面（实时查 .Index，免疫前移/后移偏差）
@@ -1372,7 +1552,7 @@ namespace LiquidGlassAddin
                             try { efNode.MoveTo(targetPos); } catch (Exception ex) { Log("moveTo err: " + ex.Message); }
                             // MoveTo 后再次固化 TriggerType 与 Delay（防止跨组移动被 PPT 自动改写触发类型）
                             SetTriggerAndDelay(efNode, k == 0 ? firstTrig : 2,
-                                k <= 1 ? tStart : (k < 2 + activeHolds.Count ? (tStart + 0.02f) : (k < chain.Count - 1 ? tEnd : (tEnd + 0.03f))));
+                                k <= 1 ? tStart : (k < 2 + activeHolds.Count ? (tStart + 0.03f) : (k < chain.Count - 1 ? tHoldShow : tVidExit)));
                             int nowIdx = FindSequenceIndex(seq, efNode);
                             if (nowIdx > 0) curPos = nowIdx;
                         }
@@ -1382,6 +1562,13 @@ namespace LiquidGlassAddin
                 }
             }
             catch (Exception ex) { Log("sync transient timeline: " + ex.Message); }
+        }
+
+        private static bool IsEffectShapeHidden(dynamic ef)
+        {
+            if (ef == null) return false;
+            try { return (int)ef.Shape.Visible == 0; }
+            catch { return false; }
         }
 
         private static void SetTriggerAndDelay(dynamic ef, int triggerType, float delaySec)
@@ -1529,6 +1716,70 @@ namespace LiquidGlassAddin
                 CleanupPlanFiles(plan, deleteMp4: !ok);
                 Busy = false;
             }
+        }
+
+        /// <summary>测试入口：按当前页最新动画窗格更新并清理无用旧视频。</summary>
+        public string UpdateSlideAnimWithApp(object app)
+        {
+            _app = app;
+            Busy = true;
+            try
+            {
+                dynamic slide = CurrentSlide();
+                if (slide == null) return "ERR 没有幻灯片";
+                dynamic pres = _app.ActivePresentation;
+                double sw = (double)pres.PageSetup.SlideWidth;
+                double sh = (double)pres.PageSetup.SlideHeight;
+                var oldAll = FindAllSlideAnimArtifacts(slide);
+                if (oldAll.Count == 0) return "NO_VIDEOS";
+                var allGlasses = AllGlassesIncludingAnimHidden(slide);
+                var allCh = allGlasses.Count > 0 ? PptAnimReader.ReadChoreography(slide, allGlasses, sw, sh) : null;
+                if (allCh == null || !allCh.HasAnimations)
+                {
+                    int del, res;
+                    DeleteSlideAnimVideosCore(slide, out del, out res);
+                    return "CLEANED del=" + del + " res=" + res;
+                }
+                var spec = new AnimSpec
+                {
+                    Mode = "ppt",
+                    ScopeAll = true,
+                    Fps = 20,
+                    Dur = Math.Max(0.1, allCh.TotalDuration),
+                    KeepOriginal = true,
+                    Choreography = allCh
+                };
+                AnimPlan plan = null;
+                bool ok = false;
+                try
+                {
+                    plan = BuildPlan(slide, allCh.Tracks[0].GlassShape, spec, sw, sh, oldAll);
+                    RenderPlan(plan, CancellationToken.None, null);
+                    ApplyPlan(slide, plan, spec, true, oldAll);
+                    ok = true;
+                }
+                finally { CleanupPlanFiles(plan, deleteMp4: !ok); }
+                return "OK segs=" + allCh.Segments.Count + " tracks=" + allCh.Tracks.Count + " oldRemoved=" + oldAll.Count;
+            }
+            catch (Exception ex) { return "ERR " + ex.Message; }
+            finally { Busy = false; }
+        }
+
+        /// <summary>测试入口：删除当前页全部动画视频并恢复原玻璃显示。</summary>
+        public string DeleteSlideAnimWithApp(object app)
+        {
+            _app = app;
+            Busy = true;
+            try
+            {
+                dynamic slide = CurrentSlide();
+                if (slide == null) return "ERR 没有幻灯片";
+                int del, res;
+                DeleteSlideAnimVideosCore(slide, out del, out res);
+                return "OK del=" + del + " res=" + res;
+            }
+            catch (Exception ex) { return "ERR " + ex.Message; }
+            finally { Busy = false; }
         }
 
         /// <summary>高级动画测试入口：scopeAll=true 按本页动画窗格全局顺序录制全部带动画玻璃；false 只录当前选中玻璃。</summary>

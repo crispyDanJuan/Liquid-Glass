@@ -899,7 +899,9 @@ namespace LiquidGlassAddin
         private readonly TintSwatchBar _tintBar;
         private readonly Label _status;
         private readonly Panel _statusDot;
+#if !STATIC_ONLY
         private readonly FluentButton _btnReAnim;
+#endif
         private readonly ToolTip _tip;
         private readonly System.Windows.Forms.Timer _debounce, _pump, _sync;
         private readonly Font _fBase, _fBold, _fSmall, _fMark;
@@ -1085,6 +1087,7 @@ namespace LiquidGlassAddin
             };
 
             int footBtnH = Math.Max(S(30), _fBase.Height + S(12));
+#if !STATIC_ONLY
             _btnReAnim = new FluentButton
             {
                 Text = "更新视频",
@@ -1105,6 +1108,7 @@ namespace LiquidGlassAddin
                 }
                 catch (Exception ex) { SetStatus("失败：" + ex.Message, false); }
             };
+#endif
 
             var btnRecap = new FluentButton
             {
@@ -1136,7 +1140,9 @@ namespace LiquidGlassAddin
                 Margin = new Padding(0)
             };
             btnBox.Controls.Add(btnRecap);
+#if !STATIC_ONLY
             btnBox.Controls.Add(_btnReAnim);
+#endif
 
             var statusBar = new TableLayoutPanel
             {
@@ -1419,6 +1425,7 @@ namespace LiquidGlassAddin
 
         internal void UpdateVideoButtonVisibility()
         {
+#if !STATIC_ONLY
             try
             {
                 bool hasVid = Connect.HasSelectedAnimVideo();
@@ -1426,6 +1433,7 @@ namespace LiquidGlassAddin
                     _btnReAnim.Visible = hasVid;
             }
             catch { }
+#endif
         }
 
         public void Reload(bool force = false)

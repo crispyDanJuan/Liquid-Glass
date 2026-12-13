@@ -11,13 +11,20 @@
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <NoWarn>CS1591</NoWarn>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(StaticOnly)' == 'true'">
+    <DefineConstants>$(DefineConstants);STATIC_ONLY</DefineConstants>
+    <NoWarn>$(NoWarn);CS0649</NoWarn>
+  </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\..\shared\MfWriter.cs" Link="MfWriter.cs" />
-    <Compile Include="..\..\shared\MfReader.cs" Link="MfReader.cs" />
+    <Compile Include="..\..\shared\MfWriter.cs" Link="MfWriter.cs" Condition="'$(StaticOnly)' != 'true'" />
+    <Compile Include="..\..\shared\MfReader.cs" Link="MfReader.cs" Condition="'$(StaticOnly)' != 'true'" />
     <Reference Include="Microsoft.CSharp" />
     <Reference Include="System.Core" />
     <Reference Include="System.Management" />
     <Reference Include="System.Web.Extensions" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(StaticOnly)' == 'true'">
+    <Compile Remove="Anim.cs;AnimForm.cs;Browser.Sequence.cs;PptAnimParser.cs;Transition.cs;TransitionForm.cs" />
   </ItemGroup>
 </Project>
